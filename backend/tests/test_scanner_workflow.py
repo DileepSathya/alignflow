@@ -47,6 +47,59 @@ class ScannerTests(unittest.TestCase):
             fn(*args, **kwargs)
         self.assertEqual(caught.exception.status_code, code)
 
+    def test_scan_versions_preserve_legacy_and_create_empty_latest(self):
+        self.doc['documents'] = [{'id': 'legacy', 'name': 'scan.stl', 'category': 'scan'}]
+        self.assertEqual(main.public_order(self.doc)['scan_version'], 1)
+        result = main.create_scan_version(self.doc['order_id'], user=SCANNER)['order']
+        self.assertEqual([v['version'] for v in result['scan_versions']], [1, 2])
+        self.assertEqual(result['documents'][0]['scan_version'], 1)
+        self.assertEqual(main.scan_document_ids(self.doc), [])
+        self.assert_status(409, main.submit_documents, self.doc['order_id'], user=SCANNER)
+        self.doc.update(status=main.DOCUMENT_REVIEW)
+        self.assert_status(409, main.approve_documents, self.doc['order_id'],
+                           main.DocumentDecision(revision=self.doc['review_revision']), user=PLANNER)
+
+    def test_first_scan_version_and_conflicting_creation(self):
+        first = main.create_scan_version(self.doc['order_id'], user=SCANNER)['order']
+        self.assertEqual(first['scan_version'], 1)
+        stale = deepcopy(self.doc)
+        main.create_scan_version(self.doc['order_id'], user=SCANNER)
+        with patch.object(main, 'get_order', return_value=stale):
+            self.assert_status(409, main.create_scan_version, self.doc['order_id'], user=SCANNER)
+        self.assertEqual(main.latest_scan_version(self.doc), 2)
+
+    def test_historical_scan_delete_and_upload_are_rejected(self):
+        self.doc.update(scan_versions=[{'version': 1}, {'version': 2}], documents=[
+            {'id': 'old', 'name': 'old.stl', 'category': 'scan', 'role': 'scanner', 'scan_version': 1},
+            {'id': 'new', 'name': 'new.stl', 'category': 'scan', 'role': 'scanner', 'scan_version': 2}])
+        self.assertEqual(main.scan_document_ids(self.doc), ['new'])
+        self.assert_status(409, main.delete_order_document, self.doc['order_id'], 'old', user=SCANNER)
+        upload = UploadFile(filename='scan.stl', file=io.BytesIO(b'scan'))
+        with self.assertRaises(HTTPException) as caught:
+            asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                        user=SCANNER, category='scan', scan_version=1))
+        self.assertEqual(caught.exception.status_code, 409)
+
+    def test_cancelled_order_cannot_create_scan_version(self):
+        self.doc['status'] = 'cancelled'
+        self.assert_status(409, main.create_scan_version, self.doc['order_id'], user=SCANNER)
+
+    def test_uploads_share_latest_version_and_first_upload_creates_v1(self):
+        self.store.update_one.side_effect = lambda guard, change: SimpleNamespace(
+            matched_count=1 if self.update(guard, change) else 0)
+        with tempfile.TemporaryDirectory() as directory, patch.object(main.settings, 'data_dir', Path(directory)):
+            for version in (1, 1, 2, 2):
+                if version == 2 and main.latest_scan_version(self.doc) == 1:
+                    main.create_scan_version(self.doc['order_id'], user=SCANNER)
+                upload = UploadFile(filename='scan.stl', file=io.BytesIO(b'solid scan'),
+                                    headers=Headers({'content-type': 'application/octet-stream'}))
+                result = asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                    user=SCANNER, category='scan', scan_version=version))['order']
+                self.assertEqual(result['scan_version'], version)
+                self.assertEqual(result['documents'][-1]['scan_version'], version)
+            self.assertEqual([d['scan_version'] for d in result['documents']], [1, 1, 2, 2])
+            self.assertEqual(len(main.scan_document_ids(self.doc)), 2)
+
     def test_clinician_can_prepare_and_submit_assigned_case(self):
         user = dict(id=42, role="clinician", name="Doctor", clinic_id=10, clinician_id=4)
         self.doc.update(clinic_id=10, clinician_id=4)

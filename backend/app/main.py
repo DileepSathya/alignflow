@@ -982,10 +982,38 @@ def request_missing(order_id: str, body: MissingItemsInput, user=Depends(current
         user, "Requested missing items", items=missing)
 
 
+def scan_versions(doc):
+    if doc.get("scan_versions"):
+        return deepcopy(doc["scan_versions"])
+    linked = checklist_document_ids(doc)
+    legacy = [d for d in doc.get("documents", []) if document_category(d, linked) == "scan"]
+    return [{"version": 1, "created_at": legacy[0].get("at", doc.get("created_at")),
+             "by": legacy[0].get("by"), "baseline": True}] if legacy else []
+
+
+def latest_scan_version(doc):
+    return max((v["version"] for v in scan_versions(doc)), default=0)
+
+
+@app.post("/api/orders/{order_id}/scan-versions", status_code=201)
+def create_scan_version(order_id: str, user=Depends(current_user)):
+    doc = get_order(order_id, user)
+    if doc["status"] == "cancelled":
+        raise HTTPException(status_code=409, detail="Order is cancelled")
+    versions = scan_versions(doc)
+    version = latest_scan_version(doc) + 1
+    versions.append({"version": version, "created_at": now().isoformat(),
+                     "by": user["name"], "user_id": user["id"]})
+    return save_scanner_change(doc, {"scan_versions": versions}, user,
+                               "Scan version created", version=version)
+
+
 def scan_document_ids(doc):
     linked = checklist_document_ids(doc)
+    latest = latest_scan_version(doc)
     return sorted(d["id"] for d in doc.get("documents", [])
-                  if document_category(d, linked) == "scan")
+                  if document_category(d, linked) == "scan" and
+                  d.get("scan_version", 1) == latest)
 
 
 @app.post("/api/orders/{order_id}/document-review/submit")
@@ -1039,6 +1067,8 @@ def raise_document_issues(order_id: str, body: DocumentIssues, user=Depends(curr
 @app.post("/api/orders/{order_id}/document-review/approve")
 def approve_documents(order_id: str, body: DocumentDecision, user=Depends(current_user)):
     doc = planner_review_order(order_id, user, body.revision)
+    if not scan_document_ids(doc):
+        raise HTTPException(status_code=409, detail="Upload Scan Documents in the latest version before approval")
     return save_scanner_change(doc, {"status": "submitted", "scanner_approved": True,
         "planner_document_approval": {"by": user["name"], "user_id": user["id"], "at": now().isoformat()}},
         user, "Approved for Planning")
@@ -1068,8 +1098,15 @@ def public_order(doc, user=None):
             if isinstance(version.get("created_at"), datetime):
                 version["created_at"] = version["created_at"].isoformat()
     linked_ids = checklist_document_ids(doc)
+    result["scan_versions"] = scan_versions(doc)
+    for version in result["scan_versions"]:
+        if isinstance(version.get("created_at"), datetime):
+            version["created_at"] = version["created_at"].isoformat()
+    result["scan_version"] = latest_scan_version(doc)
     result["documents"] = [
         {**{k: v for k, v in item.items() if k != "storage_key"},
+         **({"scan_version": item.get("scan_version", 1)}
+            if document_category(item, linked_ids) == "scan" else {}),
          "category": document_category(item, linked_ids)}
         for item in doc.get("documents", [])
     ]
@@ -2176,7 +2213,7 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
 @app.post("/api/orders/{order_id}/documents", status_code=201)
 async def upload_order_document(order_id: str, file: UploadFile = File(...), user=Depends(current_user),
                                 checklist_id: str = Form(""), issue_id: str = Form(""),
-                                category: str = Form("")):
+                                category: str = Form(""), scan_version: int | None = Form(None)):
     doc = get_order(order_id, user)
     if doc["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Order is cancelled")
@@ -2203,6 +2240,10 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
         item = next((i for i in doc.get("checklist", []) if i["id"] == checklist_id), None)
         if item is None or Path(file.filename or "").suffix.lower() not in item["extensions"]:
             raise HTTPException(status_code=400, detail="File type does not match the checklist item")
+    is_scan = bool(checklist_id or category == "scan")
+    target_version = latest_scan_version(doc) or 1
+    if is_scan and isinstance(scan_version, int) and scan_version != target_version:
+        raise HTTPException(status_code=409, detail="Only the latest scan version accepts uploads; reload the case")
     allowed = {"application/pdf", "image/jpeg", "image/png", "model/stl", "application/sla", "application/octet-stream"}
     filename = (file.filename or "file").split("/")[-1].split("\\")[-1][:200]
     if file.content_type not in allowed or not filename.lower().endswith((".pdf", ".jpg", ".jpeg", ".png", ".stl")):
@@ -2216,6 +2257,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
             "at": now(), "by": user["name"], "role": user["role"], "checklist_id": checklist_id}
     if checklist_id or category:
         meta["category"] = "scan" if checklist_id else category
+    if is_scan:
+        meta["scan_version"] = target_version
     if issue_id:
         meta["issue_id"] = issue_id
         if any(d.get("issue_id") == issue_id and d["name"] == filename and d.get("sha256") == checksum
@@ -2224,6 +2267,10 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
             return {"order": public_order(doc, user)}
     try:
         fields = {}
+        if is_scan and not doc.get("scan_versions"):
+            fields["scan_versions"] = scan_versions(doc) or [{
+                "version": 1, "created_at": meta["at"].isoformat(),
+                "by": user["name"], "user_id": user["id"]}]
         if checklist_id:
             checklist = deepcopy(doc["checklist"])
             item = next(i for i in checklist if i["id"] == checklist_id)
@@ -2281,10 +2328,16 @@ def classify_order_document(order_id: str, document_id: str, body: DocumentCateg
         raise HTTPException(status_code=404, detail="Document not found")
     if document_category(meta, checklist_document_ids(doc)) is not None:
         raise HTTPException(status_code=409, detail="Only unclassified documents can be assigned")
+    fields = {"documents.$.category": body.category}
+    if body.category == "scan":
+        fields["documents.$.scan_version"] = latest_scan_version(doc) or 1
+        fields["scan_versions"] = scan_versions(doc) or [{
+            "version": 1, "created_at": now().isoformat(),
+            "by": user["name"], "user_id": user["id"]}]
     result = order_store().update_one(
         {"order_id": order_id, "documents.id": document_id,
          "updated_at": doc["updated_at"], "review_revision": doc.get("review_revision")},
-        audited_update({"$set": {"documents.$.category": body.category}},
+        audited_update({"$set": fields, "$inc": {"review_revision": 1}},
                        "Document classified", user, now(), document=meta["name"], category=body.category))
     if result.matched_count != 1:
         raise HTTPException(status_code=409, detail="Order changed; reload and try again")
@@ -2297,6 +2350,9 @@ def delete_order_document(order_id: str, document_id: str, user=Depends(current_
     meta = next((item for item in doc["documents"] if item["id"] == document_id), None)
     if meta is None:
         raise HTTPException(status_code=404, detail="Document not found")
+    if (document_category(meta, checklist_document_ids(doc)) == "scan" and
+            meta.get("scan_version", 1) != latest_scan_version(doc)):
+        raise HTTPException(status_code=409, detail="Historical scan versions are read-only")
     if user["role"] != meta["role"] and user["role"] != "admin":
         raise HTTPException(status_code=403, detail="Only the uploading team can delete this document")
     if meta.get("checklist_id") or document_id in checklist_document_ids(doc):

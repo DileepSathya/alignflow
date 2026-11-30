@@ -21,7 +21,8 @@ class _ScannerChecklistState extends State<ScannerChecklist> {
   bool busy = false;
   String? error;
   List get documents => (widget.order['documents'] as List? ?? [])
-      .where((d) => d['category'] == 'scan')
+      .where((d) => d['category'] == 'scan' &&
+          (d['scan_version'] ?? 1) == (widget.order['scan_version'] ?? 1))
       .toList();
   bool get pending =>
       ['scanner_review', 'scanner_missing'].contains(widget.order['status']);
@@ -35,6 +36,12 @@ class _ScannerChecklistState extends State<ScannerChecklist> {
       ['planning', 'admin'].contains(widget.role) &&
       widget.order['status'] == 'planner_document_review';
   final flagged = <String>{};
+  @override
+  void didUpdateWidget(covariant ScannerChecklist oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final ids = documents.map((d) => d['id']).toSet();
+    flagged.removeWhere((id) => !ids.contains(id));
+  }
   String get base => '/api/orders/${widget.order['order_id']}';
   bool get needsCorrection {
     final previous =
@@ -155,7 +162,7 @@ class _ScannerChecklistState extends State<ScannerChecklist> {
                   if (reviewing)
                     Wrap(spacing: 12, children: [
                       FilledButton(
-                          onPressed: busy || flagged.isNotEmpty
+                          onPressed: busy || flagged.isNotEmpty || documents.isEmpty
                               ? null
                               : () => run(() async {
                                     await widget.api.request('POST',

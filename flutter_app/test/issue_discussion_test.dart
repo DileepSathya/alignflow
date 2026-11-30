@@ -13,6 +13,7 @@ class _IssueApi extends Api {
   Map<String, dynamic>? postedBody;
   String? reply;
   List<Map<String, dynamic>> orderDocuments = [];
+  int scanVersion = 1;
 
   @override
   Future<Map<String, dynamic>> request(String method, String path,
@@ -26,7 +27,11 @@ class _IssueApi extends Api {
     if (method == 'POST') {
       postedPath = path;
       postedBody = data;
-      reply = data!['text'] as String;
+      if (path.endsWith('/scan-versions')) {
+        scanVersion++;
+      } else {
+        reply = data!['text'] as String;
+      }
     }
     if (method == 'PATCH' && path == '/api/orders/ORD-1/documents/legacy/category') {
       orderDocuments.singleWhere((file) => file['id'] == 'legacy')['category'] =
@@ -35,6 +40,8 @@ class _IssueApi extends Api {
     return {
       if (path.endsWith('/issues')) 'issue_id': 'new',
       'order': {
+        'scan_version': scanVersion,
+        'scan_versions': [for (var v = 1; v <= scanVersion; v++) {'version': v}],
         'patient_name': 'Test patient', 'clinic': {}, 'history': [],
         'status': 'clinician_issues', 'comments': [],
         if (batches) ...{
@@ -101,7 +108,8 @@ void main() {
     await tester.tap(find.text('Scan Documents (2)'));
     await tester.tap(find.text('Plan Documents (1)'));
     await tester.pumpAndSettle();
-    expect(find.text('Add scan documents'), findsOneWidget);
+    expect(find.text('Create new version'), findsOneWidget);
+    expect(find.text('Upload documents'), findsOneWidget);
     expect(find.text('Add plan documents'), findsOneWidget);
     expect(find.textContaining('Needs classification'), findsOneWidget);
     expect(find.text('Screenshot.png'), findsNothing);
@@ -112,6 +120,37 @@ void main() {
     expect(find.text('Scan Documents (1)'), findsOneWidget);
     expect(find.text('Plan Documents (2)'), findsOneWidget);
     expect(find.textContaining('Needs classification'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('scan versions default to latest, browse history and create empty version', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _IssueApi()
+      ..scanVersion = 2
+      ..orderDocuments = [
+        {'id': 'old', 'name': 'Old.stl', 'category': 'scan', 'scan_version': 1},
+        {'id': 'new', 'name': 'New.stl', 'category': 'scan', 'scan_version': 2},
+      ];
+    await tester.pumpWidget(MaterialApp(home: OrderDetailPage(api: api, orderId: 'ORD-1', role: 'admin')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Scan Documents (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('New.stl'), findsOneWidget);
+    expect(find.text('Old.stl'), findsNothing);
+    await tester.tap(find.byType(DropdownButton<int>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('V1').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Old.stl'), findsOneWidget);
+    expect(find.text('New.stl'), findsNothing);
+    expect(find.text('Upload documents'), findsNothing);
+    await tester.tap(find.text('Create new version'));
+    await tester.pumpAndSettle();
+    expect(api.postedPath, '/api/orders/ORD-1/scan-versions');
+    expect(find.text('V3 (Latest)'), findsOneWidget);
+    expect(find.text('No documents in V3.'), findsOneWidget);
+    expect(find.text('Upload documents'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
