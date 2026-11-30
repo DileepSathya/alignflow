@@ -5,6 +5,7 @@ docker/*
 !docker/start.sh
 !docker/init_mongo.py
 !docker/webapp.py
+!docker/flutter_service_worker.js
 !backend/
 backend/*
 !backend/app/
@@ -17,7 +18,11 @@ database/*
 !database/setup.sql
 !flutter_app/
 flutter_app/*
-!flutter_app/build/
-flutter_app/build/*
-!flutter_app/build/web/
-!flutter_app/build/web/**
+!flutter_app/pubspec.yaml
+!flutter_app/pubspec.lock
+!flutter_app/lib/
+!flutter_app/lib/**
+!flutter_app/assets/
+!flutter_app/assets/**
+!flutter_app/web/
+!flutter_app/web/**

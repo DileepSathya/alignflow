@@ -125,12 +125,61 @@ Swagger UI visual api calls http://127.0.0.1:8000/docs
 
 ## Docker installation
 
-Build the release on a machine with Flutter and Docker running Linux containers.
+Build the release with Docker running Linux containers. Local Flutter is not required.
 From the repository root in PowerShell:
 
 ```powershell
-.\scripts\build_docker.ps1
+docker build -t ds2205/vclear-aligners:0.1.6 .
 ```
+
+The Dockerfile compiles Flutter from source using SDK revision
+`c197ca5199e9ee5661e865596c9c07294dfab51c` (3.47.9) and enforces
+`flutter_app/pubspec.lock`. Local `flutter_app/build` files are excluded.
+The optional `scripts/build_docker.ps1 -Tag ds2205/vclear-aligners:0.1.6`
+is only a wrapper around the same Docker build. The first build needs internet
+access to download the SDK, dependencies, and base images.
+
+Publish only after a successful build:
+
+```powershell
+docker push ds2205/vclear-aligners:0.1.6
+```
+
+For a new installation:
+
+```powershell
+docker pull ds2205/vclear-aligners:0.1.6
+docker run -d --name vclear --restart unless-stopped --stop-timeout 60 -p 127.0.0.1:9090:8000 -v vclear-data:/storage ds2205/vclear-aligners:0.1.6
+```
+
+Open http://localhost:9090. For an existing installation, first inspect its
+mounts with `docker inspect <container-name> --format '{{json .Mounts}}'` and
+record the exact volume name or bind-mount path whose destination is `/storage`.
+An automatically assigned volume name must also be reused; substituting a new
+volume starts an empty installation. Back up that storage using the procedure
+below, then upgrade (replace placeholders and preserve your existing port mapping):
+
+```powershell
+docker pull ds2205/vclear-aligners:0.1.6
+docker stop -t 60 <container-name>
+docker rm <container-name>
+docker run -d --name vclear --restart unless-stopped --stop-timeout 60 -p 127.0.0.1:9090:8000 -v <existing-volume-name>:/storage ds2205/vclear-aligners:0.1.6
+docker logs vclear
+```
+
+Do not remove the data volume. Pulling an image or restarting the old container
+does not upgrade it. The API startup migration copies legacy `area` values into
+missing `business_address` values before dropping `area`; existing business
+addresses remain unchanged. Local PostgreSQL records are not packaged into images.
+
+Web assets now require browser revalidation, and new clients do not register an
+offline service worker. The old worker URL serves a retirement worker that clears
+only Flutter's legacy caches and reloads controlled tabs once. Existing browsers
+may need a further reload while their worker update completes. If an old form
+persists, unregister the site's worker in browser developer tools and reload.
+
+The following legacy 0.1.0 examples remain for older installations and backups;
+use the release tag above for new installations.
 
 On a machine with the image loaded, start the full application:
 
@@ -196,7 +245,9 @@ how to publish in docker
 
 docker login
 docker tag vclear-aligners:0.1.0 <userid>/vclear-aligners:0.1.0
-docker push <userid>/vclear-aligners:0.1.0
+.\scripts\build_docker.ps1 -Tag ds2205/vclear-aligners:0.1.4
+docker push <userid>/vclear-aligners:0.1.4
+
 
 ---- To pull the docker and run---
 
