@@ -751,6 +751,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
   int? selectedBatch;
   int? get batchNumber => selectedBatch ?? order?['current_batch'] as int?;
   Map<String, dynamic>? order;
+  int? selectedAlignerVersion;
   List<dynamic> planners = [];
   String? error;
   final comment = TextEditingController();
@@ -815,6 +816,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
         setState(() {
           final firstLoad = order == null;
           order = result['order'] as Map<String, dynamic>;
+          selectedAlignerVersion = null;
           if (firstLoad && widget.openIssues) {
             for (final issue in order!['issues'] as List) {
               if (issue['resolved_at'] == null && (issue['can_resolve'] == true ||
@@ -1730,10 +1732,17 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
                             const Text('Total aligners',
                               style: TextStyle(fontSize: 13, color: DemoStyle.muted)),
                             const SizedBox(height: 4),
-                            Text('${data['aligner_quantity']}',
+                            Text('${((data['aligner_versions'] as List?) ?? []).cast<Map>().where((v) => v['version'] == (selectedAlignerVersion ?? data['aligner_version'])).firstOrNull?['aligner_quantity'] ?? data['aligner_quantity']}',
                               style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+                            if (widget.role == 'admin' || widget.role == 'planning')
+                              DropdownButton<int>(
+                                value: selectedAlignerVersion ?? data['aligner_version'] as int?,
+                                items: [for (final version in (data['aligner_versions'] as List? ?? []))
+                                  DropdownMenuItem<int>(value: version['version'] as int,
+                                    child: Text('V${version['version']}${version['version'] == data['aligner_version'] ? ' (Latest)' : ''}'))],
+                                onChanged: (value) => setState(() => selectedAlignerVersion = value)),
                           ])),
-                        if (canEditAlignerQuantity)
+                        if (canEditAlignerQuantity && (selectedAlignerVersion == null || selectedAlignerVersion == data['aligner_version']))
                           TextButton.icon(
                             onPressed: editAlignerQuantity,
                             icon: const Icon(Icons.edit_outlined, size: 18),
