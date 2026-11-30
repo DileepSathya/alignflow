@@ -90,6 +90,10 @@ void main() {
     final queriesBeforeCreation = api.listQueries.length;
     await tester.tap(find.text('Create order'));
     await tester.pumpAndSettle();
+    expect(find.text('Upload Scan Documents'), findsOneWidget);
+    expect(find.textContaining('Could not load required files'), findsNothing);
+    expect(tester.widget<FilledButton>(find.widgetWithText(
+        FilledButton, 'Submit for planner review')).onPressed, isNull);
     final fields = find.descendant(
         of: find.byType(AlertDialog), matching: find.byType(TextField));
     await tester.enterText(fields.at(0), 'Patient');

@@ -456,11 +456,9 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
   String? error;
   late final requestId =
       '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x7fffffff)}-${Random.secure().nextInt(0x7fffffff)}';
-  final Map<String, List<PlatformFile>> categoryFiles = {};
-  List<dynamic> mandatoryItems = [];
-  bool checklistLoaded = false;
+  final List<PlatformFile> scanFiles = [];
   String? createdOrderId;
-  final Map<String, int> uploadedCounts = {};
+  int uploadedCount = 0;
   @override
   void dispose() {
     name.dispose();
@@ -473,43 +471,17 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
     super.dispose();
   }
 
-  Future<void> pickFilesFor(Map item) async {
+  Future<void> pickScanFiles() async {
     final result = await FilePicker.pickFiles(
         type: FileType.custom,
-        allowedExtensions: (item['extensions'] as List)
-            .map((extension) => (extension as String).replaceFirst('.', ''))
-            .toList());
+        allowedExtensions: ['stl', 'pdf', 'jpg', 'jpeg', 'png']);
     if (result.isNotEmpty && mounted) {
-      final id = item['id'] as String;
-      setState(() => categoryFiles[id] = [...?categoryFiles[id], ...result]);
+      setState(() => scanFiles.addAll(result));
     }
   }
 
-  Future<void> loadChecklist() async {
-    try {
-      final response = await widget.api.request('GET', '/api/scanner/checklist');
-      if (mounted) {
-        setState(() {
-          mandatoryItems = (response['items'] as List)
-              .where((item) => item['mandatory'] == true).toList();
-          checklistLoaded = true;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = 'Could not load required files: $e');
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    loadChecklist();
-  }
-
-  bool get allMandatoryMapped => checklistLoaded && mandatoryItems.every(
-      (item) => (categoryFiles[item['id']] ?? []).length >= item['min_files']);
   Future<void> save({bool sendForReview = false}) async {
-    if (sendForReview && !allMandatoryMapped) return;
+    if (sendForReview && scanFiles.isEmpty) return;
     if (name.text.trim().isEmpty ||
         mobile.text.trim().isEmpty ||
         clinicId == null ||
@@ -548,15 +520,10 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
             })
           : null;
       createdOrderId ??= (result!['order'] as Map)['order_id'] as String;
-      for (final item in mandatoryItems) {
-        final id = item['id'] as String;
-        final files = categoryFiles[id] ?? [];
-        while ((uploadedCounts[id] ?? 0) < files.length) {
-          final index = uploadedCounts[id] ?? 0;
-          await widget.api.uploadOrderFile(createdOrderId!, files[index],
-              checklistId: id, category: 'scan');
-          uploadedCounts[id] = index + 1;
-        }
+      while (uploadedCount < scanFiles.length) {
+        await widget.api.uploadOrderFile(createdOrderId!, scanFiles[uploadedCount],
+            category: 'scan');
+        uploadedCount++;
       }
       if (sendForReview) {
         await widget.api.request('POST',
@@ -660,29 +627,26 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                       decoration: const InputDecoration(
                           labelText: 'Case notes/ Treatment Plan (optional)')),
                   const SizedBox(height: 12),
-                  for (final item in mandatoryItems) ...[
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                        onPressed: saving || createdOrderId != null
-                            ? null : () => pickFilesFor(item),
-                        icon: const Icon(Icons.upload_file),
-                        label: Text('Upload ${item['label']}')),
-                    Text('${(categoryFiles[item['id']] ?? []).length}/${item['min_files']} required • ${(item['extensions'] as List).join(', ')}'),
-                    for (var index = 0;
-                        index < (categoryFiles[item['id']] ?? []).length;
-                        index++)
-                      ListTile(
-                        dense: true,
-                        title: Text(categoryFiles[item['id']]![index].name),
-                        trailing: createdOrderId == null
-                            ? IconButton(
-                                tooltip: 'Remove file',
-                                icon: const Icon(Icons.close),
-                                onPressed: () => setState(() =>
-                                    categoryFiles[item['id']]!.removeAt(index)))
-                            : null,
-                      ),
-                  ],
+                  OutlinedButton.icon(
+                      onPressed: saving || createdOrderId != null
+                          ? null
+                          : pickScanFiles,
+                      icon: const Icon(Icons.upload_file),
+                      label: const Text('Upload Scan Documents')),
+                  const Text(
+                      'At least one Scan Document is needed for planner review. PDF, JPG, PNG, or STL.'),
+                  for (var index = 0; index < scanFiles.length; index++)
+                    ListTile(
+                      dense: true,
+                      title: Text(scanFiles[index].name),
+                      trailing: createdOrderId == null
+                          ? IconButton(
+                              tooltip: 'Remove file',
+                              icon: const Icon(Icons.close),
+                              onPressed: () =>
+                                  setState(() => scanFiles.removeAt(index)))
+                          : null,
+                    ),
                   if (error != null)
                     Padding(
                         padding: const EdgeInsets.only(top: 10),
@@ -697,7 +661,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
               onPressed: saving ? null : () => save(),
               child: Text(saving ? 'Submitting...' : 'Submit order')),
           FilledButton(
-              onPressed: saving || !allMandatoryMapped
+              onPressed: saving || scanFiles.isEmpty
                   ? null
                   : () => save(sendForReview: true),
               child: const Text('Submit for planner review'))
@@ -1785,16 +1749,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
                               'Email: ${(data['clinic'] as Map)['email'] ?? '—'}'),
                           Text('Business address: ${(data['clinic'] as Map)['business_address']}'),
                         ]), section: 'clinic'),
-                if (data['checklist'] != null)
-                  panel(
-                      'Mandatory files',
-                      ScannerChecklist(
-                          api: widget.api,
-                          order: data,
-                          role: widget.role,
-                          onChanged: refresh),
-                      section: 'required_items'),
                 documentPanel(data, 'scan'),
+                if (data['status'] == 'planner_document_review')
+                  ScannerChecklist(api: widget.api, order: data, role: widget.role, onChanged: refresh),
                 documentPanel(data, 'plan'),
                 panel(
                     'Comments (${(data['comments'] as List).length})',
@@ -1997,7 +1954,17 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
                               '/api/orders/${widget.orderId}/status',
                               {'status': 'qc_approved'}),
                       child: const Text('QC approved')),
-              ]));
+                if (['scanner_review', 'scanner_missing'].contains(data['status']) &&
+                    ['marketing', 'scanner', 'clinic_admin', 'clinician', 'admin'].contains(widget.role) &&
+                    (widget.role == 'admin' || data['can_prepare_documents'] != false))
+                  FilledButton(
+                    onPressed: busy || !(data['documents'] as List).any((d) => d['category'] == 'scan') ||
+                        ((data['missing_request'] as Map?)?['scan_document_ids'] is List &&
+                         !(data['documents'] as List).any((d) => d['category'] == 'scan' &&
+                           !((data['missing_request'] as Map)['scan_document_ids'] as List).contains(d['id'])))
+                        ? null
+                        : () => action('POST', '/api/orders/${widget.orderId}/document-review/submit', {}),
+                    child: const Text('Submit for planner review')),              ]));
   }
 }
 

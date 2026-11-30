@@ -915,7 +915,7 @@ def can_prepare_documents(doc, user):
 def scanner_review_order(order_id, user):
     doc = get_order(order_id, user)
     if user["role"] in CLINIC_ROLES and not can_prepare_documents(doc, user):
-        raise HTTPException(status_code=403, detail="Only the case clinician can map these documents")
+        raise HTTPException(status_code=403, detail="Only the case clinician can prepare these documents")
     if doc["status"] not in SCANNER_STEPS:
         raise HTTPException(status_code=409, detail="Order is not awaiting scanner review")
     return doc
@@ -971,7 +971,7 @@ def request_missing(order_id: str, body: MissingItemsInput, user=Depends(current
     doc = scanner_review_order(order_id, user)
     if not body.note.strip():
         raise HTTPException(status_code=422, detail="Enter a note for Marketing")
-    if (doc.get("missing_request") or {}).get("mappings"):
+    if any(key in (doc.get("missing_request") or {}) for key in ("mappings", "scan_document_ids")):
         raise HTTPException(status_code=409, detail="Planner corrections are pending")
     missing = [i["label"] for i in doc["checklist"] if i["mandatory"] and
                not i.get("waiver") and not (i["verified"] and item_ready(i, doc))]
@@ -982,8 +982,10 @@ def request_missing(order_id: str, body: MissingItemsInput, user=Depends(current
         user, "Requested missing items", items=missing)
 
 
-def mapping_snapshot(item):
-    return {"files": sorted(item["document_ids"]), "text": item["text"], "waiver": item.get("waiver")}
+def scan_document_ids(doc):
+    linked = checklist_document_ids(doc)
+    return sorted(d["id"] for d in doc.get("documents", [])
+                  if document_category(d, linked) == "scan")
 
 
 @app.post("/api/orders/{order_id}/document-review/submit")
@@ -991,12 +993,12 @@ def submit_documents(order_id: str, user=Depends(current_user)):
     if user["role"] not in PREPARERS | {"admin"}:
         raise HTTPException(status_code=403, detail="Document preparer required")
     doc = scanner_review_order(order_id, user)
-    previous = (doc.get("missing_request") or {}).get("mappings", {})
-    for item in doc["checklist"]:
-        if item["mandatory"] and not item.get("waiver") and not item_ready(item, doc):
-            raise HTTPException(status_code=409, detail="Complete " + item["label"])
-        if previous.get(item["id"]) == mapping_snapshot(item):
-            raise HTTPException(status_code=409, detail="Correct " + item["label"])
+    files = scan_document_ids(doc)
+    if not files:
+        raise HTTPException(status_code=409, detail="Upload at least one Scan Document before submitting")
+    previous = (doc.get("missing_request") or {}).get("scan_document_ids")
+    if previous is not None and not set(files) - set(previous):
+        raise HTTPException(status_code=409, detail="Upload corrected or missing Scan Documents before resubmitting")
     return save_scanner_change(doc, {"status": DOCUMENT_REVIEW, "missing_request": None},
                                user, "Submitted documents for planner review")
 
@@ -1006,7 +1008,7 @@ class DocumentDecision(BaseModel):
 
 
 class DocumentIssues(DocumentDecision):
-    item_ids: list[str]
+    document_ids: list[str] = Field(default_factory=list)
     note: str = Field(min_length=1, max_length=5000)
 
 
@@ -1022,11 +1024,13 @@ def planner_review_order(order_id, user, revision):
 @app.post("/api/orders/{order_id}/document-review/issues")
 def raise_document_issues(order_id: str, body: DocumentIssues, user=Depends(current_user)):
     doc = planner_review_order(order_id, user, body.revision)
-    selected = [i for i in doc["checklist"] if i["id"] in body.item_ids]
-    if not selected or len(selected) != len(set(body.item_ids)) or not body.note.strip():
-        raise HTTPException(status_code=422, detail="Select items and describe the correction")
-    request = {"items": [i["label"] for i in selected], "note": body.note.strip(),
-               "mappings": {i["id"]: mapping_snapshot(i) for i in selected},
+    files = scan_document_ids(doc)
+    selected_ids = set(body.document_ids)
+    if not selected_ids.issubset(files) or not body.note.strip():
+        raise HTTPException(status_code=422, detail="Select Scan Documents and describe the correction")
+    selected = [d["name"] for d in doc.get("documents", []) if d["id"] in selected_ids]
+    request = {"items": selected, "note": body.note.strip(),
+               "document_ids": sorted(selected_ids), "scan_document_ids": files,
                "by": user["name"], "at": now().isoformat()}
     return save_scanner_change(doc, {"status": "scanner_missing", "missing_request": request},
                                user, "Requested document corrections", items=request["items"])

@@ -92,34 +92,20 @@ Edit `backend/config.yaml` to change the team labels and their order in the admi
 On backend startup, existing users with the former `cad`, `lab`, and `qc` roles are migrated to `planning`, `production`, and `planning`, respectively. Existing QC issue records remain readable and resolvable.
 
 
-## Scanner review and checklist configuration
+## Document review
 
-The workflow is Marketing → Scanner review → Planning → Production/QC. Create
-Scanner users from the Admin user screen. Scanner can upload missing files,
-select existing order files, verify checklist items, request missing items from
-Marketing, and approve a complete order for Planning. Marketing can upload and
-update checklist evidence but cannot verify or approve it. Requests appear in the
-order details; they do not send an email or an external notification.
+Upload files in Scan Documents and submit directly for planner review. At least
+one Scan Document is required; checklist mapping and per-item counts are no
+longer required. Plan Documents and issue attachments do not count.
+The planner checks completeness, approves documents, or requests corrections
+with a note and optional selected Scan Documents. A note alone can request
+missing documents. Upload a corrected or missing Scan Document to resubmit.
+Planning claiming remains blocked until approval.
 
-Edit `backend/config.yaml` (`scanner_checklist`) to add/remove items or change
-labels, mandatory flags, minimum file counts, allowed extensions, and text
-support. IDs must be unique and stable. Restart the API after changes. Each order
-stores a snapshot: later configuration edits apply only to new orders. The
-initial checklist contains upper/lower STL, bite registration, five intraoral
-photos, three extraoral photos, OPG X-ray, and treatment requirements.
-
-Uploads alone do not complete review. Scanner must verify each mandatory item;
-Admin may authorize individual exceptions with recorded reasons. Final approval
-still belongs to Scanner. Replacing selected evidence clears verification and
-any exception. Earlier checklist uploads remain stored, and the approved
-checklist is locked. Planning API access and claiming are blocked until approval.
-
-On API startup, the PostgreSQL role constraint is updated to include `scanner`.
-On the first order-store access, existing unassigned `submitted` orders without
-scanner approval move to Scanner review with the current checklist. Orders
-already in Planning or later stages retain their existing workflow.
-
-
+Existing uploads, approvals, checklist mappings, written instructions, and review
+history are preserved. Legacy checklist APIs remain for compatibility but are
+not required by the current UI or submission flow. Older correction requests
+can be resubmitted without remapping.
 
 Swagger UI visual api calls http://127.0.0.1:8000/docs
 

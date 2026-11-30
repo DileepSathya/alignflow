@@ -127,7 +127,13 @@ class ScannerTests(unittest.TestCase):
             self.assert_status(422, main.update_checklist, self.doc['order_id'], 'upper_arch',
                                main.ChecklistInput(document_ids=ids), user=SCANNER)
 
+    def add_text_requirement(self):
+        self.doc['checklist'].append(dict(id='requirements', label='Treatment requirements',
+            mandatory=False, min_files=1, extensions=['.pdf'], allow_text=True,
+            document_ids=[], text='', verified=False, waiver=None))
+
     def test_text_requirements_can_be_verified(self):
+        self.add_text_requirement()
         result = main.update_checklist(self.doc['order_id'], 'requirements',
             main.ChecklistInput(text='Instructions', verified=True), user=SCANNER)
         self.assertTrue(result['order']['checklist'][-1]['verified'])
@@ -137,6 +143,7 @@ class ScannerTests(unittest.TestCase):
         for item in self.doc['checklist']:
             main.update_checklist(self.doc['order_id'], item['id'],
                 main.ChecklistInput(waiver_reason='Approved clinical exception'), user=ADMIN)
+        self.doc['documents'] = [{'id': 'scan', 'name': 'scan.stl', 'category': 'scan'}]
         main.submit_documents(self.doc['order_id'], user=SCANNER)
         result = main.approve_documents(self.doc['order_id'],
             main.DocumentDecision(revision=self.doc['review_revision']), user=PLANNER)['order']
@@ -188,7 +195,7 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result['documents'][0]['category'], 'scan')
         self.assert_status(403, main.update_checklist, order_id, 'upper_arch',
                            main.ChecklistInput(verified=True), user=ADMIN)
-        self.assert_status(409, main.submit_documents, order_id, user=ADMIN)
+        self.assertEqual(main.submit_documents(order_id, user=ADMIN)['order']['status'], main.DOCUMENT_REVIEW)
 
     def test_uploaded_plan_cannot_be_used_in_scan_checklist(self):
         order_id = self.doc['order_id']
@@ -262,7 +269,7 @@ class ScannerTests(unittest.TestCase):
         main.request_missing(self.doc['order_id'], main.MissingItemsInput(note='Please upload scans'), user=SCANNER)
         result = main.get_order(self.doc['order_id'], MARKETING)
         self.assertEqual(result['status'], 'scanner_missing')
-        self.assertEqual(len(result['missing_request']['items']), 7)
+        self.assertEqual(len(result['missing_request']['items']), sum(i['mandatory'] for i in self.doc['checklist']))
 
     def test_planning_cannot_access_pending_or_cancelled_unapproved_order(self):
         for status in ['scanner_review', 'scanner_missing', 'cancelled']:
@@ -291,6 +298,7 @@ class ScannerTests(unittest.TestCase):
         self.assert_status(409, main.delete_order_document, self.doc['order_id'], 'a', user=SCANNER)
 
     def test_concurrent_edit_rejected(self):
+        self.add_text_requirement()
         self.store.find_one_and_update.side_effect = None
         self.store.find_one_and_update.return_value = None
         self.assert_status(409, main.update_checklist, self.doc['order_id'], 'requirements',
@@ -321,38 +329,45 @@ class ScannerTests(unittest.TestCase):
             self.assertIsNone(item['waiver'])
             self.assertTrue(list(Path(directory).rglob('*')))
 
-    def test_complete_review_releases_order(self):
-        for item in self.doc['checklist']:
-            ids = []
-            for index in range(item['min_files']):
-                key = f"{item['id']}-{index}"
-                self.doc['documents'].append({'id': key, 'name': key + item['extensions'][0]})
-                ids.append(key)
-            main.update_checklist(self.doc['order_id'], item['id'],
-                                  main.ChecklistInput(document_ids=ids, verified=True), user=SCANNER)
+    def test_complete_review_releases_order_without_mapping(self):
+        self.doc['documents'] = [{'id': 'scan', 'name': 'scan.stl', 'category': 'scan'}]
         order_id = self.doc['order_id']
-        self.doc['clinic_id'] = 14
-        self.doc['clinician_id'] = 5
-        clinician = {'id': 4, 'name': 'Doctor', 'role': 'clinic_admin', 'clinic_id': 14, 'clinician_id': 5}
         first = main.submit_documents(order_id, user=MARKETING)['order']
-        self.assertEqual(main.get_order(order_id, PLANNER)['status'], main.DOCUMENT_REVIEW)
-        issue = main.DocumentIssues(revision=first['review_revision'], item_ids=['requirements'],
-                                    note='Please clarify the requirements')
+        issue = main.DocumentIssues(revision=first['review_revision'], document_ids=['scan'],
+                                    note='Please replace this scan')
         main.raise_document_issues(order_id, issue, user=PLANNER)
-        self.assert_status(409, main.submit_documents, order_id, user=clinician)
-        edit = main.ChecklistInput(text='Updated instructions')
-        self.assert_status(403, main.update_checklist, order_id, 'requirements', edit,
-                           user={**clinician, 'clinician_id': 8})
-        self.assert_status(404, main.update_checklist, order_id, 'requirements', edit,
-                           user={**clinician, 'clinic_id': 99})
-        main.update_checklist(order_id, 'requirements', edit, user=clinician)
-        second = main.submit_documents(order_id, user=clinician)['order']
+        self.assert_status(409, main.submit_documents, order_id, user=MARKETING)
+        self.doc['documents'].append({'id': 'corrected', 'name': 'new.stl', 'category': 'scan'})
+        second = main.submit_documents(order_id, user=MARKETING)['order']
         self.assert_status(409, main.approve_documents, order_id, issue, user=PLANNER)
         result = main.approve_documents(order_id,
             main.DocumentDecision(revision=second['review_revision']), user=PLANNER)['order']
         self.assertEqual(result['status'], 'submitted')
         self.assertEqual(result['planner_document_approval']['user_id'], PLANNER['id'])
+        self.assertFalse(any(i['document_ids'] for i in result['checklist']))
 
+    def test_non_scan_documents_do_not_enable_submission(self):
+        for document in [{'id': 'plan', 'category': 'plan'},
+                         {'id': 'issue', 'category': 'scan', 'issue_id': 'issue'},
+                         {'id': 'unclassified'}]:
+            self.doc['documents'] = [document]
+            self.assert_status(409, main.submit_documents, self.doc['order_id'], user=ADMIN)
+
+    def test_missing_document_request_needs_no_file_selection(self):
+        self.doc.update(status=main.DOCUMENT_REVIEW, review_revision=1,
+                        documents=[{'id': 'scan', 'name': 'scan.stl', 'category': 'scan'}])
+        self.assert_status(422, main.raise_document_issues, self.doc['order_id'],
+                           main.DocumentIssues(revision=1, document_ids=['foreign'], note='Replace'), user=PLANNER)
+        result = main.raise_document_issues(self.doc['order_id'],
+            main.DocumentIssues(revision=1, note='Please upload lower arch'), user=PLANNER)['order']
+        self.assertEqual(result['missing_request']['items'], [])
+        self.assertEqual(result['missing_request']['scan_document_ids'], ['scan'])
+
+    def test_legacy_correction_request_does_not_require_remapping(self):
+        self.doc.update(status='scanner_missing', missing_request={'mappings': {'upper_arch': {}}},
+                        documents=[{'id': 'scan', 'name': 'scan.stl', 'checklist_id': 'upper_arch'}])
+        self.assertEqual(main.submit_documents(self.doc['order_id'], user=ADMIN)['order']['status'],
+                         main.DOCUMENT_REVIEW)
     def test_legacy_migration_targets_only_unassigned_unapproved_submissions(self):
         collection = MagicMock()
         with patch.object(main, '_orders_indexed', False), patch.object(main, 'orders', collection):
