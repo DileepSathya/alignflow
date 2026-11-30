@@ -59,6 +59,68 @@ class ScannerTests(unittest.TestCase):
         self.assert_status(409, main.approve_documents, self.doc['order_id'],
                            main.DocumentDecision(revision=self.doc['review_revision']), user=PLANNER)
 
+    def test_plan_versions_preserve_legacy_and_are_independent(self):
+        self.doc['documents'] = [{'id': 'legacy', 'name': 'plan.pdf', 'category': 'plan'}]
+        self.assertEqual(main.public_order(self.doc)['plan_version'], 1)
+        result = main.create_plan_version(self.doc['order_id'], user=ADMIN)['order']
+        self.assertEqual([v['version'] for v in result['plan_versions']], [1, 2])
+        self.assertEqual(result['documents'][0]['plan_version'], 1)
+        self.assertEqual(result['scan_version'], 0)
+        self.assertEqual(len(result['documents']), 1)
+
+    def test_plan_version_creation_conflicts_and_cancelled_case(self):
+        result = main.create_plan_version(self.doc['order_id'], user=ADMIN)['order']
+        self.assertEqual(result['plan_version'], 1)
+        stale = deepcopy(self.doc)
+        main.create_plan_version(self.doc['order_id'], user=ADMIN)
+        with patch.object(main, 'get_order', return_value=stale):
+            self.assert_status(409, main.create_plan_version, self.doc['order_id'], user=ADMIN)
+        self.assertEqual(main.latest_plan_version(self.doc), 2)
+        self.doc['status'] = 'cancelled'
+        self.assert_status(409, main.create_plan_version, self.doc['order_id'], user=ADMIN)
+
+    def test_plan_upload_requires_created_latest_version(self):
+        for version in (None, 1):
+            upload = UploadFile(filename='plan.pdf', file=io.BytesIO(b'plan'))
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                            user=ADMIN, category='plan', plan_version=version))
+            self.assertEqual(caught.exception.status_code, 409)
+        self.doc.update(plan_versions=[{'version': 1}, {'version': 2}], documents=[
+            {'id': 'old', 'name': 'plan.pdf', 'category': 'plan', 'role': 'planning'}])
+        self.assert_status(409, main.delete_order_document, self.doc['order_id'], 'old', user=ADMIN)
+        for version in (None, 1):
+            upload = UploadFile(filename='plan.pdf', file=io.BytesIO(b'plan'))
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                            user=ADMIN, category='plan', plan_version=version))
+            self.assertEqual(caught.exception.status_code, 409)
+
+    def test_multiple_plan_uploads_and_upload_creation_race(self):
+        self.store.update_one.side_effect = lambda guard, change: SimpleNamespace(
+            matched_count=1 if self.update(guard, change) else 0)
+        with tempfile.TemporaryDirectory() as directory, patch.object(main.settings, 'data_dir', Path(directory)):
+            for version in (1, 1, 2, 2):
+                if main.latest_plan_version(self.doc) != version:
+                    main.create_plan_version(self.doc['order_id'], user=ADMIN)
+                upload = UploadFile(filename='plan.pdf', file=io.BytesIO(b'plan'),
+                                    headers=Headers({'content-type': 'application/pdf'}))
+                result = asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                    user=ADMIN, category='plan', plan_version=version))['order']
+            self.assertEqual([d['plan_version'] for d in result['documents']], [1, 1, 2, 2])
+            saved = list(Path(directory).rglob('*.pdf'))
+            def race(guard, change):
+                main.create_plan_version(self.doc['order_id'], user=ADMIN)
+                return SimpleNamespace(matched_count=1 if self.update(guard, change) else 0)
+            self.store.update_one.side_effect = race
+            upload = UploadFile(filename='raced.pdf', file=io.BytesIO(b'plan'),
+                                headers=Headers({'content-type': 'application/pdf'}))
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                            user=ADMIN, category='plan', plan_version=2))
+            self.assertEqual(caught.exception.status_code, 409)
+            self.assertEqual(list(Path(directory).rglob('*.pdf')), saved)
+
     def test_first_scan_version_and_conflicting_creation(self):
         first = main.create_scan_version(self.doc['order_id'], user=SCANNER)['order']
         self.assertEqual(first['scan_version'], 1)
@@ -257,7 +319,8 @@ class ScannerTests(unittest.TestCase):
         upload = UploadFile(filename='plan.stl', file=io.BytesIO(b'solid plan'),
                             headers=Headers({'content-type': 'application/octet-stream'}))
         with tempfile.TemporaryDirectory() as directory, patch.object(main.settings, 'data_dir', Path(directory)):
-            result = asyncio.run(main.upload_order_document(order_id, upload, user=ADMIN, category='plan'))
+            main.create_plan_version(order_id, user=ADMIN)
+            result = asyncio.run(main.upload_order_document(order_id, upload, user=ADMIN, category='plan', plan_version=1))
         document = result['order']['documents'][0]
         self.assertEqual(document['category'], 'plan')
         self.assert_status(422, main.update_checklist, order_id, 'upper_arch',

@@ -1,4 +1,3 @@
-import 'scanner_checklist.dart';
 import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
@@ -692,6 +691,7 @@ class OrderDetailPage extends StatefulWidget {
 
 class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingObserver {
   int? selectedScanVersion;
+  int? selectedPlanVersion;
   final issueText = TextEditingController();
   final issueExpansion = <String, bool>{};
   final openConversations = <String>{};
@@ -943,7 +943,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
       for (final file in selection) {
         if (!mounted) return;
         await widget.api.uploadOrderFile(widget.orderId, file, category: category,
-            scanVersion: category == 'scan' ? (selectedScanVersion ?? order?['scan_version']) as int? : null);
+            scanVersion: category == 'scan' ? (selectedScanVersion ?? order?['scan_version']) as int? : null,
+            planVersion: category == 'plan' ? (selectedPlanVersion ?? order?['plan_version']) as int? : null);
         uploaded = true;
       }
       if (uploaded && mounted) await refresh();
@@ -1425,34 +1426,45 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
   Widget documentPanel(Map<String, dynamic> data, String category) {
     final isScan = category == 'scan';
     final title = isScan ? 'Scan Documents' : 'Plan Documents';
-    final versions = (data['scan_versions'] as List? ?? []).cast<Map>();
-    final latest = data['scan_version'] as int? ?? 1;
-    final selected = selectedScanVersion ?? latest;
+    final versions = (data['${category}_versions'] as List? ?? []).cast<Map>();
+    final latest = data['${category}_version'] as int? ?? 0;
+    final requested = isScan ? selectedScanVersion : selectedPlanVersion;
+    final selected = versions.any((v) => v['version'] == requested) ? requested! : latest;
     final documents = (data['documents'] as List).cast<Map>().where((document) {
       final assignedCategory = document['category'];
       return (document['issue_id'] as String? ?? '').isEmpty &&
           (assignedCategory == category || (isScan && assignedCategory == null)) &&
-          (!isScan || assignedCategory == null || (document['scan_version'] ?? 1) == selected);
+          ((isScan && assignedCategory == null) || (document['${category}_version'] ?? 1) == selected);
     }).toList();
     return panel(
       '$title (${documents.length})',
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (isScan) ...[
+          ...[
             if (versions.isNotEmpty)
               DropdownButton<int>(
                 value: selected,
                 items: versions.reversed.map((v) => DropdownMenuItem<int>(
                     value: v['version'] as int,
                     child: Text('V${v['version']}${v['version'] == latest ? ' (Latest)' : ''}'))).toList(),
-                onChanged: busy ? null : (value) => setState(() => selectedScanVersion = value),
+                onChanged: busy ? null : (value) => setState(() {
+                  if (isScan) {
+                    selectedScanVersion = value;
+                  } else {
+                    selectedPlanVersion = value;
+                  }
+                }),
               ),
             if (data['status'] != 'cancelled')
               OutlinedButton.icon(
                 onPressed: busy ? null : () async {
-                  selectedScanVersion = null;
-                  await action('POST', '/api/orders/${widget.orderId}/scan-versions', {});
+                  if (isScan) {
+                    selectedScanVersion = null;
+                  } else {
+                    selectedPlanVersion = null;
+                  }
+                  await action('POST', '/api/orders/${widget.orderId}/$category-versions', {});
                 },
                 icon: const Icon(Icons.add),
                 label: const Text('Create new version'),
@@ -1462,11 +1474,11 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
             if (selected != latest) const Text('Historical version · read-only'),
           ],
           for (final document in documents) documentTile(data, document),
-          if (data['status'] != 'cancelled' && (!isScan || (versions.isNotEmpty && selected == latest)))
+          if (data['status'] != 'cancelled' && versions.isNotEmpty && selected == latest)
             OutlinedButton.icon(
               onPressed: busy ? null : () => addFiles(category),
               icon: const Icon(Icons.upload_file),
-              label: Text(isScan ? 'Upload documents' : 'Add plan documents'),
+              label: const Text('Upload documents'),
             ),
         ],
       ),
@@ -1498,6 +1510,10 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
   }
 
   Widget? documentDeleteButton(Map data, Map document) {
+    if (document['category'] == 'plan' &&
+        (document['plan_version'] ?? 1) != (data['plan_version'] ?? 1)) {
+      return null;
+    }
     if (document['category'] == 'scan' &&
         (document['scan_version'] ?? 1) != (data['scan_version'] ?? 1)) {
       return null;
@@ -1782,8 +1798,6 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
                           Text('Business address: ${(data['clinic'] as Map)['business_address']}'),
                         ]), section: 'clinic'),
                 documentPanel(data, 'scan'),
-                if (data['status'] == 'planner_document_review')
-                  ScannerChecklist(api: widget.api, order: data, role: widget.role, onChanged: refresh),
                 documentPanel(data, 'plan'),
                 panel(
                     'Comments (${(data['comments'] as List).length})',
@@ -1996,7 +2010,20 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
                            !((data['missing_request'] as Map)['scan_document_ids'] as List).contains(d['id'])))
                         ? null
                         : () => action('POST', '/api/orders/${widget.orderId}/document-review/submit', {}),
-                    child: const Text('Submit for planner review')),              ]));
+                    child: const Text('Submit for planner review')),
+                if (data['status'] == 'planner_document_review' &&
+                    ['planning', 'admin'].contains(widget.role))
+                  FilledButton(
+                    onPressed: busy || !(data['documents'] as List).any((d) =>
+                            d['category'] == 'scan' &&
+                            (d['scan_version'] ?? 1) == (data['scan_version'] ?? 1))
+                        ? null
+                        : () => action(
+                            'POST',
+                            '/api/orders/${widget.orderId}/document-review/approve',
+                            {'revision': data['review_revision']}),
+                    child: const Text('Approve documents')),
+              ]));
   }
 }
 

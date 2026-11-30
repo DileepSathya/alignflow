@@ -995,6 +995,40 @@ def latest_scan_version(doc):
     return max((v["version"] for v in scan_versions(doc)), default=0)
 
 
+def plan_versions(doc):
+    if doc.get("plan_versions"):
+        return deepcopy(doc["plan_versions"])
+    linked = checklist_document_ids(doc)
+    legacy = [d for d in doc.get("documents", []) if document_category(d, linked) == "plan"]
+    return [{"version": 1, "created_at": legacy[0].get("at", doc.get("created_at")),
+             "by": legacy[0].get("by"), "baseline": True}] if legacy else []
+
+
+def latest_plan_version(doc):
+    return max((v["version"] for v in plan_versions(doc)), default=0)
+
+
+@app.post("/api/orders/{order_id}/plan-versions", status_code=201)
+def create_plan_version(order_id: str, user=Depends(current_user)):
+    doc = get_order(order_id, user)
+    if doc["status"] == "cancelled":
+        raise HTTPException(status_code=409, detail="Order is cancelled")
+    versions = plan_versions(doc)
+    version = latest_plan_version(doc) + 1
+    timestamp = now()
+    versions.append({"version": version, "created_at": timestamp.isoformat(),
+                     "by": user["name"], "user_id": user["id"]})
+    updated = order_store().find_one_and_update(
+        {"order_id": order_id, "status": doc["status"], "updated_at": doc["updated_at"],
+         "review_revision": doc.get("review_revision")},
+        audited_update({"$set": {"plan_versions": versions}, "$inc": {"review_revision": 1}},
+                       "Plan version created", user, timestamp, version=version),
+        return_document=ReturnDocument.AFTER)
+    if updated is None:
+        raise HTTPException(status_code=409, detail="Order changed; reload and try again")
+    return {"order": public_order(updated, user)}
+
+
 @app.post("/api/orders/{order_id}/scan-versions", status_code=201)
 def create_scan_version(order_id: str, user=Depends(current_user)):
     doc = get_order(order_id, user)
@@ -1103,10 +1137,17 @@ def public_order(doc, user=None):
         if isinstance(version.get("created_at"), datetime):
             version["created_at"] = version["created_at"].isoformat()
     result["scan_version"] = latest_scan_version(doc)
+    result["plan_versions"] = plan_versions(doc)
+    for version in result["plan_versions"]:
+        if isinstance(version.get("created_at"), datetime):
+            version["created_at"] = version["created_at"].isoformat()
+    result["plan_version"] = latest_plan_version(doc)
     result["documents"] = [
         {**{k: v for k, v in item.items() if k != "storage_key"},
          **({"scan_version": item.get("scan_version", 1)}
             if document_category(item, linked_ids) == "scan" else {}),
+         **({"plan_version": item.get("plan_version", 1)}
+            if document_category(item, linked_ids) == "plan" else {}),
          "category": document_category(item, linked_ids)}
         for item in doc.get("documents", [])
     ]
@@ -2213,7 +2254,8 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
 @app.post("/api/orders/{order_id}/documents", status_code=201)
 async def upload_order_document(order_id: str, file: UploadFile = File(...), user=Depends(current_user),
                                 checklist_id: str = Form(""), issue_id: str = Form(""),
-                                category: str = Form(""), scan_version: int | None = Form(None)):
+                                category: str = Form(""), scan_version: int | None = Form(None),
+                                plan_version: int | None = Form(None)):
     doc = get_order(order_id, user)
     if doc["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Order is cancelled")
@@ -2241,6 +2283,12 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
         if item is None or Path(file.filename or "").suffix.lower() not in item["extensions"]:
             raise HTTPException(status_code=400, detail="File type does not match the checklist item")
     is_scan = bool(checklist_id or category == "scan")
+    target_plan_version = latest_plan_version(doc)
+    if category == "plan":
+        if not target_plan_version:
+            raise HTTPException(status_code=409, detail="Create a plan version before uploading documents")
+        if not isinstance(plan_version, int) or plan_version != target_plan_version:
+            raise HTTPException(status_code=409, detail="Only the latest plan version accepts uploads; reload the case")
     target_version = latest_scan_version(doc) or 1
     if is_scan and isinstance(scan_version, int) and scan_version != target_version:
         raise HTTPException(status_code=409, detail="Only the latest scan version accepts uploads; reload the case")
@@ -2259,6 +2307,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
         meta["category"] = "scan" if checklist_id else category
     if is_scan:
         meta["scan_version"] = target_version
+    if category == "plan":
+        meta["plan_version"] = target_plan_version
     if issue_id:
         meta["issue_id"] = issue_id
         if any(d.get("issue_id") == issue_id and d["name"] == filename and d.get("sha256") == checksum
@@ -2267,6 +2317,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
             return {"order": public_order(doc, user)}
     try:
         fields = {}
+        if category == "plan" and not doc.get("plan_versions"):
+            fields["plan_versions"] = plan_versions(doc)
         if is_scan and not doc.get("scan_versions"):
             fields["scan_versions"] = scan_versions(doc) or [{
                 "version": 1, "created_at": meta["at"].isoformat(),
@@ -2329,6 +2381,11 @@ def classify_order_document(order_id: str, document_id: str, body: DocumentCateg
     if document_category(meta, checklist_document_ids(doc)) is not None:
         raise HTTPException(status_code=409, detail="Only unclassified documents can be assigned")
     fields = {"documents.$.category": body.category}
+    if body.category == "plan":
+        fields["documents.$.plan_version"] = latest_plan_version(doc) or 1
+        fields["plan_versions"] = plan_versions(doc) or [{
+            "version": 1, "created_at": now().isoformat(),
+            "by": user["name"], "user_id": user["id"]}]
     if body.category == "scan":
         fields["documents.$.scan_version"] = latest_scan_version(doc) or 1
         fields["scan_versions"] = scan_versions(doc) or [{
@@ -2350,6 +2407,9 @@ def delete_order_document(order_id: str, document_id: str, user=Depends(current_
     meta = next((item for item in doc["documents"] if item["id"] == document_id), None)
     if meta is None:
         raise HTTPException(status_code=404, detail="Document not found")
+    if (document_category(meta, checklist_document_ids(doc)) == "plan" and
+            meta.get("plan_version", 1) != latest_plan_version(doc)):
+        raise HTTPException(status_code=409, detail="Historical plan versions are read-only")
     if (document_category(meta, checklist_document_ids(doc)) == "scan" and
             meta.get("scan_version", 1) != latest_scan_version(doc)):
         raise HTTPException(status_code=409, detail="Historical scan versions are read-only")
@@ -2357,9 +2417,13 @@ def delete_order_document(order_id: str, document_id: str, user=Depends(current_
         raise HTTPException(status_code=403, detail="Only the uploading team can delete this document")
     if meta.get("checklist_id") or document_id in checklist_document_ids(doc):
         raise HTTPException(status_code=409, detail="Checklist files are retained as history; update selected files instead")
+    version_fields = {}
+    if document_category(meta, checklist_document_ids(doc)) == "plan" and not doc.get("plan_versions"):
+        version_fields["plan_versions"] = plan_versions(doc)
     result = order_store().update_one({"order_id": order_id, "documents.id": document_id,
                                       "updated_at": doc["updated_at"], "review_revision": doc.get("review_revision")},
                                       audited_update({"$pull": {"documents": {"id": document_id}},
+                                                      "$set": version_fields,
                                                       "$inc": {"review_revision": 1}},
                                                      "Document deleted", user, now(), document=meta["name"]))
     if result.modified_count != 1:
