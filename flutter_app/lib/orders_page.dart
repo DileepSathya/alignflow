@@ -844,57 +844,106 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
 
   Future<void> editAlignerQuantity() async {
     int? quantity;
-    final current = order?['aligner_quantity'] as int?;
+    final current = (order?['pending_aligner_quantity'] ?? order?['aligner_quantity']) as int?;
     quantity = current;
-    final selected = await showDialog<int>(context: context, builder: (context) =>
-      StatefulBuilder(builder: (context, update) => AlertDialog(
+    final selected = await showDialog<bool>(context: context, builder: (context) =>
+      StatefulBuilder(builder: (context, update) {
+        final valid = (quantity ?? 0) > 0 && quantity != current;
+        return AlertDialog(
         title: const Text('Edit aligner count'),
-        content: TextFormField(initialValue: current?.toString(), autofocus: true,
+        content: SizedBox(width: 360, child: ListView(shrinkWrap: true, children: [TextFormField(initialValue: current?.toString(), autofocus: true,
           keyboardType: TextInputType.number,
           onChanged: (value) => update(() => quantity = int.tryParse(value))),
+        ])),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: (quantity ?? 0) > 0 && quantity != current
-            ? () => Navigator.pop(context, quantity) : null, child: const Text('Save'))])));
-    if (selected == null || !mounted) return;
+          FilledButton(onPressed: valid
+            ? () => Navigator.pop(context, true) : null, child: const Text('Save'))]);
+      }));
+    if (selected != true || !mounted) return;
     await action('PATCH', '/api/orders/${widget.orderId}/aligner-quantity',
-      {'aligner_quantity': selected});
+      {'aligner_quantity': quantity});
+    if (mounted) setState(() => selectedAlignerVersion = null);
   }
 
   Future<void> approvePlan() async {
-    final total = order?['aligner_quantity'] as int?;
+    final total = (order?['pending_aligner_quantity'] ?? order?['aligner_quantity']) as int?;
+    final revisedBatches = (order?['batches'] as List?) ?? [];
     String mode = 'together';
     int? count;
-    if (batchNumber == null && total != null) {
+    final quantities = <int?>[];
+    if (order?['pending_aligner_quantity'] != null) {
+      quantities.addAll(List<int?>.filled(revisedBatches.length, null));
+      count = revisedBatches.length;
+    }
+    if (total != null && revisedBatches.isNotEmpty && order?['pending_aligner_quantity'] != null) {
+      final confirmed = await showDialog<bool>(context: context, builder: (context) =>
+        StatefulBuilder(builder: (context, update) {
+          final allocated = quantities.whereType<int>().fold<int>(0, (sum, value) => sum + value);
+          final valid = (count ?? 0) > 0 && quantities.length == count &&
+              quantities.every((value) => value != null && value > 0) && allocated == total;
+          return AlertDialog(title: const Text('Allocate revised aligners'),
+            content: SizedBox(width: 360, child: ListView(shrinkWrap: true, children: [
+              Text('Planner total: $total aligners'),
+              TextFormField(initialValue: count?.toString(), keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Number of batches'),
+                onChanged: (value) => update(() {
+                  count = int.tryParse(value);
+                  final length = count != null && count! > 0 && count! <= total ? count! : 0;
+                  if (quantities.length > length) quantities.removeRange(length, quantities.length);
+                  while (quantities.length < length) { quantities.add(null); }
+                })),
+              for (var i = 0; i < quantities.length; i++)
+                TextField(key: ValueKey('revised-batch-${i + 1}'), keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: 'Batch ${i + 1} aligners'),
+                  onChanged: (value) => update(() => quantities[i] = int.tryParse(value)))
+            ])), actions: [Text('Allocated: $allocated / $total'),
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+              FilledButton(onPressed: valid ? () => Navigator.pop(context, true) : null,
+                child: const Text('Submit'))]);
+        }));
+      if (confirmed != true || !mounted) return;
+    } else if (batchNumber == null && total != null) {
       final confirmed = await showDialog<bool>(context: context, builder: (context) =>
         StatefulBuilder(builder: (context, update) {
           final n = count ?? 0;
-          final valid = n > 0 && n <= total;
+          final validCount = n > 0 && n <= total;
+          final allocated = quantities.whereType<int>().fold<int>(0, (sum, value) => sum + value);
+          final valid = validCount && quantities.length == n &&
+              quantities.every((value) => value != null && value > 0) && allocated == total;
           return AlertDialog(title: const Text('Approve dispatch plan'),
             content: SizedBox(width: 360, child: ListView(shrinkWrap: true, children: [
-              Text('$total aligners'),
+              Text('Planner total: $total aligners'),
               DropdownButton<String>(value: mode, items: const [
                 DropdownMenuItem(value: 'together', child: Text('Dispatch all together')),
                 DropdownMenuItem(value: 'batches', child: Text('Dispatch in batches'))],
                 onChanged: (value) => update(() {
                   mode = value!;
-                  count = null;
                 })),
               if (mode == 'batches') ...[
                 TextField(keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Number of batches (1–$total)'),
-                    onChanged: (value) => update(() => count = int.tryParse(value))),
-                if (valid)
-                  for (var i = 1; i <= n; i++)
-                    Text('Batch $i/$n · ${total ~/ n + (i == n ? total % n : 0)} aligners')
+                    onChanged: (value) => update(() {
+                      count = int.tryParse(value);
+                      final length = count != null && count! > 0 && count! <= total ? count! : 0;
+                      if (quantities.length > length) quantities.removeRange(length, quantities.length);
+                      while (quantities.length < length) { quantities.add(null); }
+                    })),
+                if (validCount)
+                  for (var i = 0; i < n; i++)
+                    TextField(key: ValueKey('batch-${i + 1}'), keyboardType: TextInputType.number,
+                      decoration: InputDecoration(labelText: 'Batch ${i + 1} aligners'),
+                      onChanged: (value) => update(() => quantities[i] = int.tryParse(value)))
               ]])),
-            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            actions: [if (mode == 'batches') Text('Allocated: $allocated / $total · ${allocated <= total ? 'Remaining: ${total - allocated}' : 'Exceeds by: ${allocated - total}'}'),
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
               FilledButton(onPressed: mode == 'together' || valid ? () => Navigator.pop(context, true) : null,
-                  child: const Text('Approve'))]);
+                  child: const Text('Submit'))]);
         }));
       if (confirmed != true || !mounted) return;
     }
     await action('POST', '/api/orders/${widget.orderId}/status', {
       'status': 'clinician_approved', if (batchNumber == null) 'dispatch_mode': mode,
-      if (mode == 'batches') 'batch_count': count});
+      if (mode == 'batches' || order?['pending_aligner_quantity'] != null) 'batch_count': count,
+      if (mode == 'batches' || order?['pending_aligner_quantity'] != null) 'batch_quantities': quantities});
   }
 
   Future<void> changeAssignment(int? userId, {bool requireReason = false}) async {
@@ -1760,7 +1809,6 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
                             const SizedBox(height: 4),
                             Text('${((data['aligner_versions'] as List?) ?? []).cast<Map>().where((v) => v['version'] == (selectedAlignerVersion ?? data['aligner_version'])).firstOrNull?['aligner_quantity'] ?? data['aligner_quantity']}',
                               style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
-                            if (widget.role == 'admin' || widget.role == 'planning')
                               DropdownButton<int>(
                                 value: selectedAlignerVersion ?? data['aligner_version'] as int?,
                                 items: [for (final version in (data['aligner_versions'] as List? ?? []))

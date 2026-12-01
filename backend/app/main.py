@@ -733,8 +733,17 @@ class StatusInput(BaseModel):
     status: str
     aligner_quantity: int | None = Field(None, ge=1, strict=True)
     batch_count: int | None = Field(None, ge=1, strict=True)
+    batch_quantities: list[int] | None = None
     batch_number: int | None = Field(None, ge=1)
     dispatch_mode: str | None = Field(None, pattern=r"^(together|batches)$")
+
+    @field_validator("batch_quantities", mode="before")
+    @classmethod
+    def validate_batch_quantities(cls, value):
+        if value is not None and (not isinstance(value, list) or
+                                  any(type(item) is not int or item < 1 for item in value)):
+            raise ValueError("Batch quantities must be positive whole numbers")
+        return value
 
 
 class BatchRequestInput(BaseModel):
@@ -1178,7 +1187,7 @@ def clinic_order_scope(user):
 
 
 def can_approve_revision(doc, user):
-    return user["role"] == "marketing" or case_clinician(doc, user)
+    return user["role"] in {"marketing", "clinic_admin"} or case_clinician(doc, user)
 
 
 def case_clinician(doc, user):
@@ -1972,7 +1981,7 @@ def resolve_issue(order_id: str, issue_id: str, user=Depends(current_user), body
     if issue_status not in {"issue_raised", "qc_issues", "clinician_issues"} or issue.get("resolved_at") is not None:
         raise HTTPException(409, "Issue is not open for resolution")
     revision = bool(body and body.requires_plan_revision)
-    revise_plan = revision or doc.get("issue_revision_requested", False)
+    revise_plan = revision or doc.get("issue_revision_requested", False) or bool(order.get("pending_aligner_quantity"))
     return_status = issue.get("resume_status") or ("manufactured" if issue.get("raised_to") in {"lab", "production"}
                                                   else "plan_completed")
     if revise_plan and return_status not in SCANNER_STEPS + [DOCUMENT_REVIEW, "submitted"]:
@@ -2121,15 +2130,35 @@ def change_aligner_quantity(order_id: str, body: AlignerQuantityInput, user=Depe
     if order.get("first_batch_qc_approved_at"):
         raise HTTPException(409, "First batch has completed QC")
     total = body.aligner_quantity
-    if total == order.get("aligner_quantity"):
+    if total == order.get("aligner_quantity") and not order.get("pending_aligner_quantity"):
         return {"order": public_order(order, user)}
-    if batches and total < len(batches):
-        raise HTTPException(422, "Aligner quantity must cover every batch")
-    revised_batches = [dict(batch) for batch in batches]
-    if revised_batches:
-        size, remainder = divmod(total, len(revised_batches))
-        for index, batch in enumerate(revised_batches):
-            batch["quantity"] = size + (remainder if index == len(revised_batches) - 1 else 0)
+    if order.get("aligner_quantity") is not None:
+        timestamp = now()
+        versions = deepcopy(order.get("aligner_versions") or [{"version": 1,
+            "aligner_quantity": order["aligner_quantity"],
+            "batch_quantities": [b["quantity"] for b in batches], "baseline": True}])
+        version = versions[-1]["version"] + 1
+        for previous in versions:
+            if previous.get("approval_status") == "awaiting_approval":
+                previous["approval_status"] = "superseded"
+        versions.append({"version": version, "aligner_quantity": total,
+                         "batch_quantities": [], "approval_status": "awaiting_approval",
+                         "created_at": timestamp,
+                         "created_by": {key: user.get(key) for key in ("id", "name", "role")}})
+        updated = order_store().find_one_and_update(
+            {"order_id": order_id, "status": order["status"],
+             "issue_revision": order.get("issue_revision"),
+             "aligner_quantity": order.get("aligner_quantity"), "batches": batches},
+            audited_update({"$set": {"pending_aligner_quantity": total,
+                            "aligner_versions": versions, "aligner_version": version},
+                            "$inc": {"issue_revision": 1}},
+                           "Revised aligner quantity proposed", user, timestamp,
+                           old_quantity=order.get("aligner_quantity"), new_quantity=total),
+            return_document=ReturnDocument.AFTER)
+        if updated is None:
+            raise HTTPException(409, "Order changed; reload and try again")
+        return {"order": public_order(updated, user)}
+    revised_batches = []
     timestamp = now()
     guard = {"order_id": order_id, "issue_revision": order.get("issue_revision"),
              "status": order.get("status"),
@@ -2199,6 +2228,8 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
     if any(issue.get("resolved_at") is None for issue in order.get("issues", [])):
         raise HTTPException(409, "Resolve all open issues before advancing this order")
     target = body.status
+    if order.get("pending_aligner_quantity") and target in {"manufacturing_in_process", "manufactured", "qc_approved"}:
+        raise HTTPException(409, "The revised aligner quantity requires clinical approval")
     if target == "plan_completed" and doc["status"] == "planning_in_progress" and (doc.get("assigned_planner") or {}).get("id") != user["id"]:
         raise HTTPException(status_code=403, detail="Only the assigned planner can complete the plan")
     if target == "cancelled":
@@ -2240,7 +2271,7 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
     update_fields = {"status": target, "updated_at": timestamp}
     if target == "plan_completed" and doc["status"] == "planning_in_progress":
         update_fields["plan_completed_at"] = timestamp
-        if not order.get("batches"):
+        if not order.get("batches") and not order.get("aligner_versions"):
             if body.aligner_quantity is None:
                 raise HTTPException(422, "Enter the required aligner quantity")
             update_fields["aligner_quantity"] = body.aligner_quantity
@@ -2253,19 +2284,48 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
         if not can_approve_revision(order, user):
             raise HTTPException(403, "Marketing or the case clinician must approve the revised plan")
         update_fields["revision_approval_required"] = False
+    if target == "clinician_approved" and order.get("batches") and order.get("pending_aligner_quantity"):
+        if not can_approve_revision(order, user) and user["role"] not in {"clinic_admin", "admin"}:
+            raise HTTPException(403, "Marketing or clinic must allocate revised batches")
+        total = order["pending_aligner_quantity"]
+        quantities = body.batch_quantities
+        batches = order["batches"]
+        if (not body.batch_count or quantities is None or len(quantities) != body.batch_count or
+                any(type(quantity) is not int or quantity < 1 for quantity in quantities) or
+                sum(quantities) != total):
+            raise HTTPException(422, "Batch quantities must total the revised aligner quantity")
+        revised_batches = [{"quantity": quantity, "status": target if i == 0 else "upcoming"}
+                           for i, quantity in enumerate(quantities)]
+        versions = deepcopy(order.get("aligner_versions") or [])
+        for previous in versions:
+            if previous.get("approval_status") == "awaiting_approval":
+                previous["approval_status"] = "reviewed"
+        version = (versions[-1]["version"] if versions else order.get("aligner_version", 1)) + 1
+        update_fields.update(batches=revised_batches, aligner_quantity=total,
+                             pending_aligner_quantity=None, aligner_version=version,
+                             aligner_versions=[*versions, {"version": version,
+                                 "aligner_quantity": total, "batch_quantities": quantities,
+                                 "approval_status": "approved",
+                                 "created_at": timestamp,
+                                 "created_by": {key: user.get(key) for key in ("id", "name", "role")}}])
+        guard["pending_aligner_quantity"] = total
     if target == "qc_approved" and (body.batch_number in (None, 1)):
         update_fields["first_batch_qc_approved_at"] = timestamp
     if target == "clinician_approved" and not order.get("batches"):
-        total = doc.get("aligner_quantity")
+        total = order.get("pending_aligner_quantity") or doc.get("aligner_quantity")
         if total and not body.dispatch_mode:
             raise HTTPException(422, "Choose a dispatch method")
         if body.dispatch_mode == "batches":
             count = body.batch_count
             if not total or not count or count > total:
                 raise HTTPException(422, "Batch count must be between one and the aligner quantity")
-            size, remainder = divmod(total, count)
+            quantities = body.batch_quantities
+            if (quantities is None or len(quantities) != count or
+                    any(type(quantity) is not int or quantity < 1 for quantity in quantities) or
+                    sum(quantities) != total):
+                raise HTTPException(422, "Batch quantities must be positive whole numbers totaling the aligner quantity")
             update_fields.update(current_batch=1, batches=[
-                {"quantity": size + (remainder if i == count - 1 else 0),
+                {"quantity": quantities[i],
                  "status": target if i == 0 else "upcoming"} for i in range(count)])
             versions = order.get("aligner_versions") or [{"version": 1,
                 "aligner_quantity": total, "batch_quantities": [],
@@ -2278,7 +2338,17 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
                 "created_by": {key: user.get(key) for key in ("id", "name", "role")}}]
             guard["aligner_version"] = order.get("aligner_version", {"$exists": False})
         update_fields["dispatch_mode"] = body.dispatch_mode or "together"
+        if order.get("pending_aligner_quantity"):
+            update_fields.update(aligner_quantity=total, pending_aligner_quantity=None,
+                                 revision_approval_required=False)
+            if body.dispatch_mode != "batches":
+                versions = deepcopy(order.get("aligner_versions", []))
+                versions[-1]["approval_status"] = "approved"
+                update_fields["aligner_versions"] = versions
     batch_transition(order, body.batch_number, target, update_fields, guard)
+    if target == "clinician_approved" and order.get("batches") and order.get("pending_aligner_quantity") and body.batch_quantities:
+        update_fields.update(batches=revised_batches, current_batch=1, status=target,
+                             revision_approval_required=False)
     updated = order_store().find_one_and_update(guard,
         audited_update({"$set": update_fields, "$push": {"history": {
             "status": target, "at": timestamp, "by": user["name"], "batch_number": body.batch_number}}}, "Status changed", user, timestamp,

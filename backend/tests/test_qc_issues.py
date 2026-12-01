@@ -84,7 +84,9 @@ class QcIssueTests(unittest.TestCase):
         change("plan_completed", aligner_quantity=21)
         with self.assertRaises(HTTPException):
             change("clinician_approved", dispatch_mode="batches", batch_count=22)
-        change("clinician_approved", dispatch_mode="batches", batch_count=4)
+        with self.assertRaises(HTTPException):
+            change("clinician_approved", dispatch_mode="batches", batch_count=4, batch_quantities=[5, 5, 5, 5])
+        change("clinician_approved", dispatch_mode="batches", batch_count=4, batch_quantities=[5, 5, 5, 6])
         self.assertEqual([b["quantity"] for b in self.order["batches"]], [5, 5, 5, 6])
         for number in range(1, 5):
             if number > 1:
