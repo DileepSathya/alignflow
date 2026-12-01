@@ -2148,7 +2148,8 @@ def change_aligner_quantity(order_id: str, body: AlignerQuantityInput, user=Depe
         updated = order_store().find_one_and_update(
             {"order_id": order_id, "status": order["status"],
              "issue_revision": order.get("issue_revision"),
-             "aligner_quantity": order.get("aligner_quantity"), "batches": batches},
+             "aligner_quantity": order.get("aligner_quantity"),
+             "batches": order["batches"] if "batches" in order else {"$exists": False}},
             audited_update({"$set": {"pending_aligner_quantity": total,
                             "aligner_versions": versions, "aligner_version": version},
                             "$inc": {"issue_revision": 1}},
