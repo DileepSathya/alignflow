@@ -281,7 +281,7 @@ def current_user(request: Request, authorization: str | None = Header(default=No
     if user['role'] in CLINIC_ROLES:
         path = request.url.path
         allowed_get = path in {'/api/me', '/api/my-clinic', '/api/my-clinic/overview', '/api/orders', '/api/patients', '/api/scanner/checklist'} or path.startswith('/api/orders/')
-        order_action = path.startswith('/api/orders/') and path.split('/')[-1] in {'issues', 'status', 'documents'}
+        order_action = path.startswith('/api/orders/') and path.split('/')[-1] in {'issues', 'status', 'documents', 'request-batch'}
         allowed_post = path in {'/api/logout', '/api/my-clinic/clinicians', '/api/orders'} or order_action
         route = request.scope.get("route")
         template = getattr(route, "path", "")
@@ -737,6 +737,10 @@ class StatusInput(BaseModel):
     dispatch_mode: str | None = Field(None, pattern=r"^(together|batches)$")
 
 
+class BatchRequestInput(BaseModel):
+    batch_number: int = Field(ge=2)
+
+
 class AlignerQuantityInput(BaseModel):
     aligner_quantity: int = Field(ge=1, strict=True)
 
@@ -787,7 +791,7 @@ def batch_transition(order, number, target, fields, guard):
 def sequential_batch_fields(order, batches):
     current = next((i for i, b in enumerate(batches, 1) if b["status"] != "qc_approved"), len(batches))
     if batches[current - 1]["status"] == "upcoming":
-        batches[current - 1]["status"] = "planning_in_progress"
+        batches[current - 1]["status"] = "awaiting_batch_request" if current > 1 else "planning_in_progress"
     for later in batches[current:]:
         if later["status"] == "planning_in_progress":
             later["status"] = "upcoming"
@@ -798,7 +802,7 @@ def sequential_batch_fields(order, batches):
 
 
 ORDER_STEPS = ["submitted", "planning_in_progress", "plan_completed", "clinician_issues", "clinician_approved",
-               "manufacturing_in_process", "manufactured", "qc_issues", "qc_approved"]
+               "manufacturing_in_process", "manufactured", "qc_issues", "qc_approved", "awaiting_batch_request", "manufacturing_yet_to_start"]
 STATUS_ROLES = {"plan_completed": "planning", "clinician_approved": "clinic_admin",
                 "manufacturing_in_process": "production", "manufactured": "production",
                 "qc_approved": "planning"}
@@ -1376,12 +1380,12 @@ def marketing_performance(year: int, month: int, user=Depends(admin_user), conn=
 
 
 CLINIC_GROUPS = {
-    "active": SCANNER_STEPS + [DOCUMENT_REVIEW, "issue_raised"] + ORDER_STEPS[:-1],
+    "active": SCANNER_STEPS + [DOCUMENT_REVIEW, "issue_raised"] + [step for step in ORDER_STEPS if step != "qc_approved"],
     "scanner": SCANNER_STEPS,
     "planning": [DOCUMENT_REVIEW, "submitted", "planning_in_progress"],
     "approval": ["plan_completed"],
     "revision": ["clinician_issues"],
-    "manufacturing": ["clinician_approved", "manufacturing_in_process"],
+    "manufacturing": ["clinician_approved", "manufacturing_yet_to_start", "manufacturing_in_process"],
     "qc": ["manufactured", "qc_issues"],
     "completed": ["qc_approved", "manufacture_completed"],
 }
@@ -1430,7 +1434,7 @@ ADMIN_STAGE_GROUPS = {
     "scanner": SCANNER_STEPS,
     "document_review": [DOCUMENT_REVIEW],
     "in_plan": ["submitted", "planning_in_progress", "plan_completed", "clinician_issues"],
-    "in_manufacturing": ["clinician_approved", "manufacturing_in_process"],
+    "in_manufacturing": ["clinician_approved", "manufacturing_yet_to_start", "manufacturing_in_process"],
     "in_qc": ["manufactured", "qc_issues"],
     "completed": ["qc_approved", "manufacture_completed"],
     "cancelled": ["cancelled"],
@@ -1486,12 +1490,12 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
             "planning_in_progress": ["planning_in_progress"],
             "clinical_approval_pending": ["plan_completed"],
             "issue_raised": ["clinician_issues", "issue_raised"],
-            "approved": ["clinician_approved", "manufacturing_in_process", "manufactured", "qc_issues",
+            "approved": ["clinician_approved", "manufacturing_yet_to_start", "manufacturing_in_process", "manufactured", "qc_issues",
                          "qc_approved", "manufacture_completed"],
             "cancelled": ["cancelled"],
         }
         lab_groups = {
-            "manufacturing_not_started": ["clinician_approved"],
+            "manufacturing_not_started": ["clinician_approved", "manufacturing_yet_to_start"],
             "manufacturing_in_process": ["manufacturing_in_process"],
             "qc_approval_pending": ["manufactured"],
             "qc_issue_raised": ["qc_issues"],
@@ -1598,7 +1602,7 @@ def cad_overview(user=Depends(current_user)):
             "clinical_approval_pending": statuses.get("plan_completed", 0),
             "issue_raised": statuses.get("clinician_issues", 0) + statuses.get("issue_raised", 0),
             "approved": sum(statuses.get(key, 0) for key in
-                            ("clinician_approved", "manufacturing_in_process", "manufactured", "qc_issues",
+                            ("clinician_approved", "manufacturing_yet_to_start", "manufacturing_in_process", "manufactured", "qc_issues",
                              "qc_approved", "manufacture_completed")),
             "cancelled": statuses.get("cancelled", 0), "clinics": clinics}
 
@@ -1625,7 +1629,7 @@ def lab_overview(user=Depends(current_user)):
                    {"$sort": {"name": 1}},
                ])]
     return {"all_orders": sum(statuses.values()),
-            "manufacturing_not_started": statuses.get("clinician_approved", 0),
+            "manufacturing_not_started": statuses.get("clinician_approved", 0) + statuses.get("manufacturing_yet_to_start", 0),
             "manufacturing_in_process": statuses.get("manufacturing_in_process", 0),
             "qc_approval_pending": statuses.get("manufactured", 0),
             "qc_issue_raised": statuses.get("qc_issues", 0) + collection.count_documents({
@@ -2157,6 +2161,37 @@ def change_aligner_quantity(order_id: str, body: AlignerQuantityInput, user=Depe
     return {"order": public_order(updated, user)}
 
 
+@app.post("/api/orders/{order_id}/request-batch")
+def request_batch(order_id: str, body: BatchRequestInput, user=Depends(current_user)):
+    if user["role"] not in {"marketing", "clinician", "clinic_admin", "admin"}:
+        raise HTTPException(403, "Marketing or clinic profile required")
+    order = get_order(order_id, user)
+    number = body.batch_number
+    batches = order.get("batches") or []
+    if (number is None or number < 2 or number > len(batches) or
+            number != order.get("current_batch") or
+            batches[number - 2]["status"] != "qc_approved" or
+            batches[number - 1]["status"] not in {"awaiting_batch_request", "upcoming"} or
+            any(issue.get("resolved_at") is None for issue in order.get("issues", []))):
+        raise HTTPException(409, "Batch is not ready for request")
+    timestamp = now()
+    updated_batches = deepcopy(batches)
+    updated_batches[number - 1]["status"] = "manufacturing_yet_to_start"
+    updated = order_store().find_one_and_update(
+        {"order_id": order_id, "status": order["status"], "batches": batches,
+         "current_batch": number, "issue_revision": order.get("issue_revision")},
+        audited_update({"$set": {"batches": updated_batches,
+                                  "status": "manufacturing_yet_to_start", "updated_at": timestamp},
+                        "$push": {"history": {"status": "manufacturing_yet_to_start",
+                                               "at": timestamp, "by": user["name"],
+                                               "batch_number": number}}},
+                       "Batch requested", user, timestamp, batch_number=number),
+        return_document=ReturnDocument.AFTER)
+    if updated is None:
+        raise HTTPException(409, "Order changed; reload and try again")
+    return {"order": public_order(updated, user)}
+
+
 @app.post("/api/orders/{order_id}/status")
 def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
     order = get_order(order_id, user)
@@ -2188,6 +2223,7 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
                    (doc["status"] == "plan_completed" and target == "clinician_approved") or
                    (doc["status"], target) in {
                        ("clinician_approved", "manufacturing_in_process"),
+                       ("manufacturing_yet_to_start", "manufacturing_in_process"),
                        ("manufacturing_in_process", "manufactured"),
                        ("manufactured", "qc_approved"),
                    })

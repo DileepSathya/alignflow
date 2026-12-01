@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from app import main
 
 
@@ -58,6 +59,29 @@ class ClinicianSaveTests(unittest.TestCase):
 
 class ClinicianAccessTests(unittest.TestCase):
     user = {"role": "clinician", "clinic_id": 3, "clinician_id": 7, "name": "Doctor", "id": 5}
+
+    def test_batch_request_passes_clinic_authentication(self):
+        client = TestClient(main.app)
+        for role in ("clinic_admin", "clinician"):
+            with self.subTest(role=role):
+                conn = MagicMock()
+                conn.cursor.return_value.__enter__.return_value.fetchone.side_effect = [
+                    {"id": 5, "name": "Doctor", "role": role, "clinic_id": 3},
+                    {"approval_status": "approved", "clinician_id": 7}]
+                with patch.object(main, "get_order", return_value={
+                    "order_id": "ORD-1", "clinic_id": 3, "clinician_id": 7,
+                    "status": "awaiting_batch_request", "current_batch": 2,
+                    "batches": [{"status": "qc_approved"}, {"status": "awaiting_batch_request"}],
+                    "issues": []}), patch.object(main, "order_store") as store, patch.object(
+                        main, "public_order", side_effect=lambda order, user: order):
+                    store.return_value.find_one_and_update.return_value = {"status": "manufacturing_in_process"}
+                    main.app.dependency_overrides[main.connection] = lambda: conn
+                    try:
+                        response = client.post("/api/orders/ORD-1/request-batch",
+                            headers={"Authorization": "Bearer test"}, json={"batch_number": 2})
+                    finally:
+                        main.app.dependency_overrides.clear()
+                self.assertEqual(response.status_code, 200, response.text)
 
     def test_personal_dashboard_and_list_scope(self):
         scope = {"clinic_id": 3, "clinician_id": 7}

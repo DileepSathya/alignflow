@@ -9,6 +9,8 @@ import 'app_router.dart';
 
 const _statuses = <String, String>{
   'upcoming': 'Upcoming',
+  'awaiting_batch_request': 'Awaiting batch request',
+  'manufacturing_yet_to_start': 'Manufacturing yet to start',
   'scanner_review': 'Preparing documents',
   'scanner_missing': 'Document corrections requested',
   'planner_document_review': 'Planner document review',
@@ -62,6 +64,7 @@ const _progressSteps = <(String, String)>[
   ('plan_completed', 'Doctor review pending'),
   ('clinician_issues', 'Doctor raised issues'),
   ('clinician_approved', 'Doctor approved'),
+  ('manufacturing_yet_to_start', 'Manufacturing yet to start'),
   ('manufacturing_in_process', 'Manufacturing in process'),
   ('manufactured', 'Manufactured'),
   ('manufactured', 'QC approval pending'),
@@ -1641,6 +1644,14 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
                   Text('${batches.where((b) => b['status'] == 'qc_approved').length}/${batches.length} batches complete'),
                   for (var i = 1; i <= batches.length; i++)
                     ListTile(selected: i == number, title: Text(batchLabel(data, i)),
+                      trailing: i == order!['current_batch'] && i > 1 &&
+                          const {'marketing', 'clinician', 'clinic_admin', 'admin'}.contains(widget.role) &&
+                          const {'awaiting_batch_request', 'upcoming'}.contains(batches[i - 1]['status']) &&
+                          batches[i - 2]['status'] == 'qc_approved' &&
+                          !(order!['issues'] as List).any((issue) => issue['resolved_at'] == null)
+                          ? TextButton(onPressed: busy ? null : () => action('POST',
+                              '/api/orders/${widget.orderId}/request-batch', {'batch_number': i}),
+                              child: const Text('Request Batch')) : null,
                       onTap: busy || savedIssueId != null ? null : () => setState(() => selectedBatch = i)),
                 ],
                 if (order!['status'] == 'issue_raised')
@@ -1975,7 +1986,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
                               {'status': 'plan_completed'}),
                       child: const Text('Return to clinical review')),
                 if (canManufacture &&
-                    data['status'] == 'clinician_approved')
+                    const {'clinician_approved', 'manufacturing_yet_to_start'}.contains(data['status']))
                   FilledButton(
                       onPressed: busy
                           ? null
