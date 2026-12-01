@@ -1010,6 +1010,8 @@ def latest_plan_version(doc):
 
 @app.post("/api/orders/{order_id}/plan-versions", status_code=201)
 def create_plan_version(order_id: str, user=Depends(current_user)):
+    if user["role"] not in {"planning", "admin"}:
+        raise HTTPException(status_code=403, detail="Only planning and admin can create plan versions")
     doc = get_order(order_id, user)
     if doc["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Order is cancelled")
@@ -2285,6 +2287,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
     is_scan = bool(checklist_id or category == "scan")
     target_plan_version = latest_plan_version(doc)
     if category == "plan":
+        if user["role"] not in {"planning", "admin"}:
+            raise HTTPException(status_code=403, detail="Only planning and admin can upload plan documents")
         if not target_plan_version:
             raise HTTPException(status_code=409, detail="Create a plan version before uploading documents")
         if not isinstance(plan_version, int) or plan_version != target_plan_version:
@@ -2407,13 +2411,16 @@ def delete_order_document(order_id: str, document_id: str, user=Depends(current_
     meta = next((item for item in doc["documents"] if item["id"] == document_id), None)
     if meta is None:
         raise HTTPException(status_code=404, detail="Document not found")
+    if document_category(meta, checklist_document_ids(doc)) == "plan" and user["role"] not in {"planning", "admin"}:
+        raise HTTPException(status_code=403, detail="Only planning and admin can delete plan documents")
     if (document_category(meta, checklist_document_ids(doc)) == "plan" and
             meta.get("plan_version", 1) != latest_plan_version(doc)):
         raise HTTPException(status_code=409, detail="Historical plan versions are read-only")
     if (document_category(meta, checklist_document_ids(doc)) == "scan" and
             meta.get("scan_version", 1) != latest_scan_version(doc)):
         raise HTTPException(status_code=409, detail="Historical scan versions are read-only")
-    if user["role"] != meta["role"] and user["role"] != "admin":
+    if user["role"] != meta["role"] and user["role"] != "admin" and not (
+            document_category(meta, checklist_document_ids(doc)) == "plan" and user["role"] == "planning"):
         raise HTTPException(status_code=403, detail="Only the uploading team can delete this document")
     if meta.get("checklist_id") or document_id in checklist_document_ids(doc):
         raise HTTPException(status_code=409, detail="Checklist files are retained as history; update selected files instead")

@@ -68,6 +68,18 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result['scan_version'], 0)
         self.assertEqual(len(result['documents']), 1)
 
+    def test_plan_changes_require_planning_or_admin(self):
+        self.assert_status(403, main.create_plan_version, self.doc['order_id'], user=SCANNER)
+        main.create_plan_version(self.doc['order_id'], user=PLANNER)
+        upload = UploadFile(filename='plan.pdf', file=io.BytesIO(b'plan'))
+        with self.assertRaises(HTTPException) as caught:
+            asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                        user=SCANNER, category='plan', plan_version=1))
+        self.assertEqual(caught.exception.status_code, 403)
+        self.doc['documents'] = [{'id': 'plan', 'name': 'plan.pdf', 'category': 'plan',
+                                  'role': 'scanner', 'plan_version': 1}]
+        self.assert_status(403, main.delete_order_document, self.doc['order_id'], 'plan', user=SCANNER)
+
     def test_plan_version_creation_conflicts_and_cancelled_case(self):
         result = main.create_plan_version(self.doc['order_id'], user=ADMIN)['order']
         self.assertEqual(result['plan_version'], 1)

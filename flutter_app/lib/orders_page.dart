@@ -1456,7 +1456,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
                   }
                 }),
               ),
-            if (data['status'] != 'cancelled')
+            if (data['status'] != 'cancelled' &&
+                (isScan || ['planning', 'admin'].contains(widget.role)))
               OutlinedButton.icon(
                 onPressed: busy ? null : () async {
                   if (isScan) {
@@ -1474,7 +1475,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
             if (selected != latest) const Text('Historical version · read-only'),
           ],
           for (final document in documents) documentTile(data, document),
-          if (data['status'] != 'cancelled' && versions.isNotEmpty && selected == latest)
+          if (data['status'] != 'cancelled' && versions.isNotEmpty && selected == latest &&
+              (isScan || ['planning', 'admin'].contains(widget.role)))
             OutlinedButton.icon(
               onPressed: busy ? null : () => addFiles(category),
               icon: const Icon(Icons.upload_file),
@@ -1518,8 +1520,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> with WidgetsBindingOb
         (document['scan_version'] ?? 1) != (data['scan_version'] ?? 1)) {
       return null;
     }
-    final canDelete = !['admin', 'clinician'].contains(widget.role) &&
-        document['role'] == widget.role &&
+    final canDelete = (document['category'] == 'plan'
+            ? ['planning', 'admin'].contains(widget.role)
+            : !['admin', 'clinician'].contains(widget.role) && document['role'] == widget.role) &&
         (document['checklist_id'] == null || document['checklist_id'] == '') &&
         !(data['checklist'] as List? ?? []).any(
             (item) => (item['document_ids'] as List).contains(document['id']));
