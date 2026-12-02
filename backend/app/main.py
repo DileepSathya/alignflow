@@ -735,7 +735,7 @@ class StatusInput(BaseModel):
     batch_count: int | None = Field(None, ge=1, strict=True)
     batch_quantities: list[int] | None = None
     batch_number: int | None = Field(None, ge=1)
-    dispatch_mode: str | None = Field(None, pattern=r"^(together|batches)$")
+    dispatch_mode: str | None = Field(None, pattern=r"^(together|batches|first_batch_only)$")
 
     @field_validator("batch_quantities", mode="before")
     @classmethod
@@ -748,6 +748,7 @@ class StatusInput(BaseModel):
 
 class BatchRequestInput(BaseModel):
     batch_number: int = Field(ge=2)
+    quantity: int | None = Field(None, ge=1, strict=True)
 
 
 class AlignerQuantityInput(BaseModel):
@@ -1833,7 +1834,11 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
                      dispatched_at=timestamp, dispatched_by=user["name"])
         fields["batches"] = batches
         if all(item["status"] == "dispatch_completed" for item in batches):
-            fields["status"] = "dispatch_completed"
+            if (order.get("dispatch_mode") == "first_batch_only" and
+                    sum(item["quantity"] for item in batches) < order.get("aligner_quantity", 0)):
+                fields["status"] = "awaiting_batch_request"
+            else:
+                fields["status"] = "dispatch_completed"
         elif order["status"] == "qc_approved" and not any(item["status"] == "qc_approved" for item in batches):
             fields["status"] = batches[order.get("current_batch", 1) - 1]["status"]
     else:
@@ -2335,6 +2340,32 @@ def request_batch(order_id: str, body: BatchRequestInput, user=Depends(current_u
     order = get_order(order_id, user)
     number = body.batch_number
     batches = order.get("batches") or []
+    if order.get("dispatch_mode") == "first_batch_only":
+        allocated = sum(batch["quantity"] for batch in batches)
+        remaining = order["aligner_quantity"] - allocated
+        if (number != len(batches) + 1 or not batches or
+                batches[-1]["status"] != "dispatch_completed" or
+                body.quantity is None or body.quantity > remaining or
+                remaining < 1 or any(issue.get("resolved_at") is None
+                                     for issue in order.get("issues", []))):
+            raise HTTPException(409, "Batch is not ready for request")
+        timestamp = now()
+        updated_batches = [*deepcopy(batches), {"quantity": body.quantity,
+                                                "status": "manufacturing_yet_to_start"}]
+        updated = order_store().find_one_and_update(
+            {"order_id": order_id, "status": order["status"], "batches": batches,
+             "current_batch": order.get("current_batch"),
+             "issue_revision": order.get("issue_revision")},
+            audited_update({"$set": {"batches": updated_batches, "current_batch": number,
+                                      "status": "manufacturing_yet_to_start", "updated_at": timestamp},
+                            "$push": {"history": {"status": "manufacturing_yet_to_start",
+                                                   "at": timestamp, "by": user["name"],
+                                                   "batch_number": number}}},
+                           "Batch requested", user, timestamp, batch_number=number),
+            return_document=ReturnDocument.AFTER)
+        if updated is None:
+            raise HTTPException(409, "Order changed; reload and try again")
+        return {"order": public_order(updated, user)}
     if (number is None or number < 2 or number > len(batches) or
             number != order.get("current_batch") or
             batches[number - 2]["status"] not in {"qc_approved", "dispatch_completed"} or
@@ -2453,14 +2484,14 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
         total = order.get("pending_aligner_quantity") or doc.get("aligner_quantity")
         if total and not body.dispatch_mode:
             raise HTTPException(422, "Choose a dispatch method")
-        if body.dispatch_mode == "batches":
+        if body.dispatch_mode in {"batches", "first_batch_only"}:
             count = body.batch_count
-            if not total or not count or count > total:
+            if not total or not count or count > total or (body.dispatch_mode == "first_batch_only" and count != 1):
                 raise HTTPException(422, "Batch count must be between one and the aligner quantity")
             quantities = body.batch_quantities
             if (quantities is None or len(quantities) != count or
                     any(type(quantity) is not int or quantity < 1 for quantity in quantities) or
-                    sum(quantities) != total):
+                    (sum(quantities) != total if body.dispatch_mode == "batches" else quantities[0] > total)):
                 raise HTTPException(422, "Batch quantities must be positive whole numbers totaling the aligner quantity")
             update_fields.update(current_batch=1, batches=[
                 {"quantity": quantities[i],
@@ -2479,7 +2510,7 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
         if order.get("pending_aligner_quantity"):
             update_fields.update(aligner_quantity=total, pending_aligner_quantity=None,
                                  revision_approval_required=False)
-            if body.dispatch_mode != "batches":
+            if body.dispatch_mode not in {"batches", "first_batch_only"}:
                 versions = deepcopy(order.get("aligner_versions", []))
                 versions[-1]["approval_status"] = "approved"
                 update_fields["aligner_versions"] = versions

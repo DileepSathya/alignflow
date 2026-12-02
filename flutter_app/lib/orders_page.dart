@@ -797,7 +797,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     if (pendingRequestNumber != null) {
       unawaited(widget.api.request(
           'POST', '/api/orders/${widget.orderId}/request-batch', {
-        'batch_number': pendingRequestNumber
+        'batch_number': pendingRequestNumber,
+        if (order?['dispatch_mode'] == 'first_batch_only')
+          'quantity': pendingRequestQuantity
       }).then((_) {}, onError: (_) {}));
     }
     issuePoll?.cancel();
@@ -891,6 +893,32 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     });
   }
 
+  Future<void> chooseNextBatch(int number, int remaining) async {
+    int? quantity;
+    final selected = await showDialog<int>(
+        context: context,
+        builder: (context) => StatefulBuilder(builder: (context, update) =>
+            AlertDialog(
+              title: Text('Request batch $number'),
+              content: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text('$remaining aligners remaining'),
+                TextField(
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: 'Batch $number aligner count'),
+                    onChanged: (value) => update(() => quantity = int.tryParse(value)))
+              ]),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                FilledButton(
+                    onPressed: quantity != null && quantity! > 0 && quantity! <= remaining
+                        ? () => Navigator.pop(context, quantity)
+                        : null,
+                    child: const Text('Request batch'))
+              ],
+            )));
+    if (selected != null && mounted) queueBatchRequest(number, selected);
+  }
+
   Future<void> sendBatchRequest(int number, int quantity) async {
     if (!mounted) return;
     setState(() => busy = true);
@@ -898,7 +926,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
       final result = await widget.api.request(
           'POST',
           '/api/orders/${widget.orderId}/request-batch',
-          {'batch_number': number});
+          {'batch_number': number,
+           if (order?['dispatch_mode'] == 'first_batch_only') 'quantity': quantity});
       if (!mounted) return;
       setState(() {
         order = result['order'] as Map<String, dynamic>;
@@ -1072,6 +1101,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     quantities.length == n &&
                     quantities.every((value) => value != null && value > 0) &&
                     allocated == total;
+                final firstQuantity = quantities.isEmpty ? null : quantities.first;
+                final validFirst = firstQuantity != null &&
+                    firstQuantity > 0 && firstQuantity <= total;
                 return AlertDialog(
                     title: const Text('Approve dispatch plan'),
                     content: SizedBox(
@@ -1086,7 +1118,10 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                     child: Text('Dispatch all together')),
                                 DropdownMenuItem(
                                     value: 'batches',
-                                    child: Text('Dispatch in batches'))
+                                    child: Text('Dispatch in batches')),
+                                DropdownMenuItem(
+                                    value: 'first_batch_only',
+                                    child: Text('Dispatch first batch only'))
                               ],
                               onChanged: (value) => update(() {
                                     mode = value!;
@@ -1119,7 +1154,16 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                         labelText: 'Batch ${i + 1} aligners'),
                                     onChanged: (value) => update(() =>
                                         quantities[i] = int.tryParse(value)))
-                          ]
+                          ],
+                          if (mode == 'first_batch_only')
+                            TextField(
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                    labelText: 'Batch 1 aligner count'),
+                                onChanged: (value) => update(() {
+                                      count = 1;
+                                      quantities..clear()..add(int.tryParse(value));
+                                    }))
                         ])),
                     actions: [
                       if (mode == 'batches')
@@ -1129,7 +1173,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                           onPressed: () => Navigator.pop(context),
                           child: const Text('Cancel')),
                       FilledButton(
-                          onPressed: mode == 'together' || valid
+                          onPressed: mode == 'together' ||
+                                  (mode == 'batches' && valid) ||
+                                  (mode == 'first_batch_only' && validFirst)
                               ? () => Navigator.pop(context, true)
                               : null,
                           child: const Text('Submit'))
@@ -1140,9 +1186,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     await action('POST', '/api/orders/${widget.orderId}/status', {
       'status': 'clinician_approved',
       if (batchNumber == null) 'dispatch_mode': mode,
-      if (mode == 'batches' || order?['pending_aligner_quantity'] != null)
+      if (mode == 'batches' || mode == 'first_batch_only' || order?['pending_aligner_quantity'] != null)
         'batch_count': count,
-      if (mode == 'batches' || order?['pending_aligner_quantity'] != null)
+      if (mode == 'batches' || mode == 'first_batch_only' || order?['pending_aligner_quantity'] != null)
         'batch_quantities': quantities
     });
   }
@@ -2152,8 +2198,17 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         : stageIndex < 15
                             ? 4
                             : 5;
-    final requestNumber = order?['current_batch'] as int?;
-    final canRequestBatch = data != null &&
+    final incremental = order?['dispatch_mode'] == 'first_batch_only';
+    final allocated = batches?.fold<int>(0, (sum, batch) => sum + (batch['quantity'] as int)) ?? 0;
+    final remaining = ((order?['aligner_quantity'] as int?) ?? 0) - allocated;
+    final requestNumber = incremental ? (batches?.length ?? 0) + 1 : order?['current_batch'] as int?;
+    final canRequestBatch = incremental ? data != null &&
+        batches != null && batches.isNotEmpty && remaining > 0 &&
+        batches.last['status'] == 'dispatch_completed' &&
+        const {'marketing', 'clinician', 'clinic_admin', 'admin'}.contains(widget.role) &&
+        !(order!['issues'] as List).any((issue) => issue['resolved_at'] == null) &&
+        (selectedAlignerVersion == null || selectedAlignerVersion == order!['aligner_version'])
+        : data != null &&
         batches != null &&
         requestNumber != null &&
         requestNumber > 1 &&
@@ -2168,10 +2223,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             .any((issue) => issue['resolved_at'] == null) &&
         (selectedAlignerVersion == null ||
             selectedAlignerVersion == order!['aligner_version']);
-    final requestQuantity =
-        canRequestBatch ? batches[requestNumber - 1]['quantity'] : null;
-    final requestLabel =
-        'Request batch $requestNumber · $requestQuantity ${requestQuantity == 1 ? 'aligner' : 'aligners'}';
+    final requestQuantity = canRequestBatch && !incremental
+        ? batches[requestNumber! - 1]['quantity'] : null;
+    final requestLabel = incremental
+        ? 'Request batch $requestNumber · $remaining remaining'
+        : 'Request batch $requestNumber · $requestQuantity ${requestQuantity == 1 ? 'aligner' : 'aligners'}';
     final alignerVersions = (data?['aligner_versions'] as List? ?? []);
     final viewedVersion =
         selectedAlignerVersion ?? data?['aligner_version'] as int?;
@@ -2207,8 +2263,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           child: FilledButton.icon(
             onPressed: busy || pendingRequestNumber != null || !canRequestBatch
                 ? null
-                : () =>
-                    queueBatchRequest(requestNumber, requestQuantity as int),
+                : () => incremental
+                    ? chooseNextBatch(requestNumber!, remaining)
+                    : queueBatchRequest(requestNumber!, requestQuantity as int),
             icon: busy || pendingRequestNumber != null
                 ? const SizedBox(
                     width: 18,
