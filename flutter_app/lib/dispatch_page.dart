@@ -188,6 +188,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
   String? error;
   String? success;
   bool busy = false;
+  int? selectedBatch;
 
   @override
   void initState() {
@@ -233,6 +234,32 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
     }
   }
 
+  Future<void> editShippingAddress() async {
+    final clinic = order?['clinic'] as Map? ?? {};
+    final address = TextEditingController(text: '${order?['shipping_address'] ?? clinic['business_address'] ?? ''}');
+    final value = await showDialog<String>(context: context, builder: (dialogContext) =>
+      AlertDialog(title: const Text('Edit shipping address'),
+        content: TextField(controller: address, autofocus: true, maxLines: 4,
+          maxLength: 1000, decoration: const InputDecoration(labelText: 'Shipping address')),
+        actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, address.text.trim()),
+            child: const Text('Save'))]));
+    address.dispose();
+    if (value == null || !mounted) return;
+    if (value.isEmpty) {
+      setState(() => error = 'Enter a shipping address');
+      return;
+    }
+    try {
+      final result = await widget.api.request('PATCH',
+        '/api/dispatch/orders/${Uri.encodeComponent(widget.orderId)}/shipping-address',
+        {'address': value});
+      if (mounted) setState(() { order = result['order'] as Map<String, dynamic>; error = null; });
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
   @override
   void dispose() { count.dispose(); referenceNumber.dispose(); super.dispose(); }
 
@@ -241,13 +268,18 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
     final batches = (order?['batches'] as List<dynamic>?)?.cast<Map<String, dynamic>>() ?? [];
     final schedule = batches.isEmpty && order != null
         ? <Map<String, dynamic>>[{'quantity': order!['aligner_quantity'], 'status': order!['status'],
-            'dispatch_reference_number': order!['dispatch_reference_number']}]
+            'dispatch_reference_number': order!['dispatch_reference_number'],
+            'dispatched_count': order!['dispatched_count'], 'dispatched_at': order!['dispatched_at'],
+            'dispatched_by': order!['dispatched_by'], 'shipping_details': order!['shipping_details']}]
         : batches;
     final current = schedule.indexWhere((batch) => batch['status'] != 'dispatch_completed');
+    final viewed = selectedBatch != null && selectedBatch! < schedule.length &&
+        schedule[selectedBatch!]['status'] == 'dispatch_completed' ? selectedBatch! : current;
+    final readOnly = viewed >= 0 && schedule[viewed]['status'] == 'dispatch_completed';
     final expected = current < 0 ? null : schedule[current]['quantity'] as int?;
     final entered = int.tryParse(count.text);
     final clinic = order?['clinic'] as Map? ?? {};
-    final address = '${clinic['business_address'] ?? ''}'.trim();
+    final address = '${order?['shipping_address'] ?? clinic['business_address'] ?? ''}'.trim();
     final phone = '${clinic['contact'] ?? ''}'.trim();
     final ready = current >= 0 && schedule[current]['status'] == 'qc_approved' &&
         entered == expected && referenceNumber.text.trim().isNotEmpty &&
@@ -274,11 +306,14 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                   children: [for (var i = 0; i < schedule.length; i++)
                     SizedBox(width: phoneLayout ? (constraints.maxWidth - 16) / 3 :
                         (constraints.maxWidth - 20) / 3,
-                      child: Container(padding: EdgeInsets.all(phoneLayout ? 8 : 14),
+                      child: InkWell(
+                        onTap: schedule[i]['status'] == 'dispatch_completed' || i == current
+                          ? () => setState(() => selectedBatch = i == current ? null : i) : null,
+                        child: Container(padding: EdgeInsets.all(phoneLayout ? 8 : 14),
                         decoration: BoxDecoration(
-                          color: i == current ? const Color(0xFFFFFAF0) : Colors.white,
-                          border: Border.all(color: i == current ? const Color(0xFFB77300) : DemoStyle.line,
-                            width: i == current ? 2 : 1), borderRadius: BorderRadius.circular(12)),
+                          color: i == viewed ? const Color(0xFFFFFAF0) : Colors.white,
+                          border: Border.all(color: i == viewed ? const Color(0xFFB77300) : DemoStyle.line,
+                            width: i == viewed ? 2 : 1), borderRadius: BorderRadius.circular(12)),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text('Batch ${i + 1}', style: const TextStyle(fontWeight: FontWeight.w700)),
                           Text('${schedule[i]['quantity'] ?? '—'} aligners'),
@@ -289,11 +324,34 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                           if (!phoneLayout && i > current && current >= 0)
                             Text('Locked until batch $i is dispatched',
                               style: const TextStyle(fontSize: 11, color: DemoStyle.muted)),
-                        ])))],)),
+                        ]))))],)),
                 const SizedBox(height: 16),
                 if (success != null) DemoPanel(child: Padding(padding: const EdgeInsets.all(14),
                   child: Text('✓ $success', style: const TextStyle(color: Color(0xFF17693E))))),
-                if (current < 0) ...[
+                if (readOnly) ...[
+                  const SizedBox(height: 16),
+                  DemoPanel(child: Padding(padding: EdgeInsets.all(phoneLayout ? 16 : 24),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Batch ${viewed + 1} · Dispatched',
+                        style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 12),
+                      Text('Expected aligners: ${schedule[viewed]['quantity'] ?? '—'}'),
+                      Text('Packed aligners: ${schedule[viewed]['dispatched_count'] ?? '—'}'),
+                      Text('Reference no.: ${schedule[viewed]['dispatch_reference_number'] ?? '—'}'),
+                      Text('Dispatched by: ${schedule[viewed]['dispatched_by'] ?? '—'}'),
+                      Text('Dispatched at: ${schedule[viewed]['dispatched_at'] ?? '—'}'),
+                      const SizedBox(height: 16),
+                      Text('Shipping details', style: Theme.of(context).textTheme.titleMedium),
+                      Text('Clinic: ${(schedule[viewed]['shipping_details'] as Map?)?['clinic_name'] ?? clinic['name'] ?? '—'}'),
+                      Text('Address: ${(schedule[viewed]['shipping_details'] as Map?)?['address'] ?? address}'),
+                      Text('Contact: ${(schedule[viewed]['shipping_details'] as Map?)?['contact'] ?? phone}'),
+                      if (schedule[viewed]['shipping_details'] == null)
+                        const Text('Current recorded address shown. Original shipping address was not saved.',
+                          style: TextStyle(color: DemoStyle.muted)),
+                    ]))),
+                  if (current >= 0) TextButton(onPressed: () => setState(() => selectedBatch = null),
+                    child: Text('Return to batch ${current + 1}')),
+                ] else if (current < 0) ...[
                   const SizedBox(height: 16),
                   Text('All ${schedule.length} batches dispatched',
                     style: Theme.of(context).textTheme.titleLarge),
@@ -303,7 +361,16 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                   const SizedBox(height: 16),
                   DemoPanel(child: Padding(padding: EdgeInsets.all(phoneLayout ? 16 : 24),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Text('1. Check the Shipping address', style: Theme.of(context).textTheme.titleMedium),
+                      Row(children: [
+                        Expanded(child: Text('1. Check the Shipping address',
+                          style: Theme.of(context).textTheme.titleMedium)),
+                        if (phoneLayout) IconButton(
+                          tooltip: 'Edit shipping address',
+                          onPressed: editShippingAddress,
+                          icon: const Icon(Icons.edit_outlined))
+                        else TextButton.icon(onPressed: editShippingAddress,
+                          icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
+                      ]),
                       const SizedBox(height: 12),
                       Container(padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(color: DemoStyle.bg,
@@ -361,7 +428,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                     ]))),
                 ],
               ]))),
-      bottomNavigationBar: phoneLayout && order != null && current >= 0
+      bottomNavigationBar: phoneLayout && order != null && current >= 0 && !readOnly
         ? SafeArea(child: Container(color: Colors.white,
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(mainAxisSize: MainAxisSize.min, children: [

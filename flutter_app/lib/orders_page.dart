@@ -24,6 +24,7 @@ const _statuses = <String, String>{
   'manufactured': 'QC approval pending',
   'qc_issues': 'QC raised issue',
   'qc_approved': 'QC approved',
+  'dispatch_completed': 'Dispatch completed',
   'manufacture_completed': 'QC approved', // Legacy completed orders.
   'cancelled': 'Cancelled',
 };
@@ -73,6 +74,7 @@ const _progressSteps = <(String, String)>[
   ('manufactured', 'QC approval pending'),
   ('qc_issues', 'QC raised issue'),
   ('qc_approved', 'QC approved'),
+  ('dispatch_completed', 'Dispatch completed'),
 ];
 
 class OrdersPage extends StatefulWidget {
@@ -405,7 +407,7 @@ class _OrderStatus extends StatelessWidget {
   const _OrderStatus({required this.status});
   @override
   Widget build(BuildContext context) {
-    final completed = {'qc_approved', 'manufacture_completed'};
+    final completed = {'qc_approved', 'manufacture_completed', 'dispatch_completed'};
     final issues = {
       'issue_raised',
       'cancelled',
@@ -2013,9 +2015,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         : <String, dynamic>{
             ...order!,
             ...Map<String, dynamic>.from(batches![number - 1] as Map),
-            if (number == order!['current_batch']) 'status': order!['status'],
+            if (number == order!['current_batch'] &&
+                batches[number - 1]['status'] != 'dispatch_completed')
+              'status': order!['status'],
             if (order!['status'] == 'issue_raised' &&
-                !const {'upcoming', 'qc_approved'}
+                !const {'upcoming', 'qc_approved', 'dispatch_completed'}
                     .contains(batches[number - 1]['status']))
               'status': 'issue_raised',
             'planner_assignment_open': const {
@@ -2068,7 +2072,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             batches.isEmpty ||
             batches.first['status'] != 'qc_approved');
     final compact = MediaQuery.sizeOf(context).width < 600;
-    final currentPhase = const {'awaiting_batch_request', 'upcoming'}
+    final currentPhase = data?['status'] == 'dispatch_completed'
+        ? 6
+        : data?['status'] == 'qc_approved'
+            ? 5
+        : const {'awaiting_batch_request', 'upcoming'}
                 .contains(data?['status']) &&
             number != null
         ? 3
@@ -2082,7 +2090,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         ? 2
                         : stageIndex < 12
                             ? 3
-                            : 4;
+                        : stageIndex < 15
+                            ? 4
+                            : 5;
     final requestNumber = order?['current_batch'] as int?;
     final canRequestBatch = data != null &&
         batches != null &&
@@ -2093,7 +2103,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             .contains(widget.role) &&
         const {'awaiting_batch_request', 'upcoming'}
             .contains(batches[requestNumber - 1]['status']) &&
-        batches[requestNumber - 2]['status'] == 'qc_approved' &&
+        const {'qc_approved', 'dispatch_completed'}
+            .contains(batches[requestNumber - 2]['status']) &&
         !(order!['issues'] as List)
             .any((issue) => issue['resolved_at'] == null) &&
         (selectedAlignerVersion == null ||
@@ -2128,7 +2139,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
       'Planning',
       'Doctor review',
       'Manufacturing',
-      'Quality check'
+      'Quality check',
+      'Dispatch'
     ];
     Widget requestButton({bool fullWidth = false}) => SizedBox(
           height: 52,
@@ -2163,7 +2175,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                 style: TextStyle(
                                     fontSize: 16, fontWeight: FontWeight.w700)),
                             Text(
-                                '${batches.where((b) => b['status'] == 'qc_approved').length} of ${batches.length} complete',
+                                '${batches.where((b) => b['status'] == 'dispatch_completed').length} of ${batches.length} dispatched',
                                 style: const TextStyle(
                                     fontSize: 12, color: DemoStyle.muted)),
                           ]),
@@ -2183,10 +2195,10 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                   borderRadius: BorderRadius.circular(12)),
                               child: ListTile(
                                 leading: Icon(
-                                    batches[i]['status'] == 'qc_approved'
+                                    batches[i]['status'] == 'dispatch_completed'
                                         ? Icons.check_circle
                                         : Icons.schedule,
-                                    color: batches[i]['status'] == 'qc_approved'
+                                    color: batches[i]['status'] == 'dispatch_completed'
                                         ? DemoStyle.accent
                                         : const Color(0xFFB77300)),
                                 title: Text(
@@ -2206,7 +2218,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                 batches[i]['quantity'] as int),
                                         child: const Text('Request batch'))
                                     : Icon(
-                                        batches[i]['status'] == 'qc_approved'
+                                        batches[i]['status'] == 'dispatch_completed'
                                             ? Icons.check
                                             : Icons.chevron_right,
                                         size: 18),
@@ -2359,6 +2371,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                 'cancelled',
                                 'upcoming',
                                 'qc_approved',
+                                'dispatch_completed',
                                 'manufacture_completed'
                               }.contains(data['status'])))
                         issueForm(),
@@ -2478,8 +2491,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                         DemoStatusPill(
                                                             label: orderStatusLabel(
                                                                 data['status']),
-                                                            color: data['status'] ==
-                                                                    'qc_approved'
+                                                            color: const {'qc_approved', 'dispatch_completed'}
+                                                                    .contains(data['status'])
                                                                 ? const Color(
                                                                     0xFF17693E)
                                                                 : data['status'] ==
@@ -2488,9 +2501,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                                         .danger
                                                                     : const Color(
                                                                         0xFF855000),
-                                                            background: data[
-                                                                        'status'] ==
-                                                                    'qc_approved'
+                                                            background: const {'qc_approved', 'dispatch_completed'}
+                                                                    .contains(data['status'])
                                                                 ? const Color(
                                                                     0xFFE4F4EB)
                                                                 : data['status'] ==
@@ -2583,13 +2595,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                           FontWeight.w700)),
                                             const SizedBox(height: 12),
                                             Row(children: [
-                                              for (var i = 0; i < 5; i++)
+                                                for (var i = 0; i < phaseNames.length; i++)
                                                 Expanded(
                                                     child: Container(
                                                         height: 6,
                                                         margin: EdgeInsets.only(
                                                             right:
-                                                                i == 4 ? 0 : 4),
+                                                            i == phaseNames.length - 1 ? 0 : 4),
                                                         decoration:
                                                             BoxDecoration(
                                                                 borderRadius:
@@ -2675,7 +2687,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                 child: Text(
                                                     showAllSteps && !compact
                                                         ? 'Hide steps'
-                                                        : 'Show all 15 steps')),
+                                                        : 'Show all ${_progressSteps.length} steps')),
                                             if (!compact && showAllSteps)
                                               for (final step in _progressSteps)
                                                 ListTile(

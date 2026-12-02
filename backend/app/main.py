@@ -815,9 +815,9 @@ ORDER_STEPS = ["submitted", "planning_in_progress", "plan_completed", "clinician
 STATUS_ROLES = {"plan_completed": "planning", "clinician_approved": "clinic_admin",
                 "manufacturing_in_process": "production", "manufactured": "production",
                 "qc_approved": "planning"}
-VISIBLE_PRODUCTION_STEPS = ORDER_STEPS[4:] + ["manufacture_completed"]  # Legacy completed orders.
+VISIBLE_PRODUCTION_STEPS = ORDER_STEPS[4:] + ["manufacture_completed", "dispatch_completed"]  # Legacy completed orders.
 PLANNER_ASSIGNMENT_STEPS = ORDER_STEPS[:4]
-QC_VISIBLE_STEPS = ["manufactured", "qc_issues", "qc_approved", "manufacture_completed"]
+QC_VISIBLE_STEPS = ["manufactured", "qc_issues", "qc_approved", "manufacture_completed", "dispatch_completed"]
 
 
 def now():
@@ -1396,7 +1396,7 @@ CLINIC_GROUPS = {
     "revision": ["clinician_issues"],
     "manufacturing": ["clinician_approved", "manufacturing_yet_to_start", "manufacturing_in_process"],
     "qc": ["manufactured", "qc_issues"],
-    "completed": ["qc_approved", "manufacture_completed"],
+    "completed": ["qc_approved", "manufacture_completed", "dispatch_completed"],
 }
 
 
@@ -1445,7 +1445,7 @@ ADMIN_STAGE_GROUPS = {
     "in_plan": ["submitted", "planning_in_progress", "plan_completed", "clinician_issues"],
     "in_manufacturing": ["clinician_approved", "manufacturing_yet_to_start", "manufacturing_in_process"],
     "in_qc": ["manufactured", "qc_issues"],
-    "completed": ["qc_approved", "manufacture_completed"],
+    "completed": ["qc_approved", "manufacture_completed", "dispatch_completed"],
     "cancelled": ["cancelled"],
     "review_pending": ["plan_completed"],
 }
@@ -1500,7 +1500,7 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
             "clinical_approval_pending": ["plan_completed"],
             "issue_raised": ["clinician_issues", "issue_raised"],
             "approved": ["clinician_approved", "manufacturing_yet_to_start", "manufacturing_in_process", "manufactured", "qc_issues",
-                         "qc_approved", "manufacture_completed"],
+                         "qc_approved", "manufacture_completed", "dispatch_completed"],
             "cancelled": ["cancelled"],
         }
         lab_groups = {
@@ -1508,13 +1508,13 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
             "manufacturing_in_process": ["manufacturing_in_process"],
             "qc_approval_pending": ["manufactured"],
             "qc_issue_raised": ["qc_issues"],
-            "manufacturing_completed": ["qc_approved", "manufacture_completed"],
+            "manufacturing_completed": ["qc_approved", "manufacture_completed", "dispatch_completed"],
         }
         qc_groups = {
             "qc_approval_pending": ["manufactured"],
             "qc_issue_raised": ["qc_issues"],
             "qc_issue_resolved": ["manufactured"],
-            "qc_approval_completed": ["qc_approved", "manufacture_completed"],
+            "qc_approval_completed": ["qc_approved", "manufacture_completed", "dispatch_completed"],
         }
         groups = (qc_groups if qc_view else {**cad_groups, **qc_groups} if user["role"] == "planning" else
                   lab_groups if production_view else cad_groups if user["role"] == "admin" else
@@ -1534,11 +1534,11 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
         if status_group:
             raise HTTPException(status_code=400, detail="Choose one status filter")
         if production_view or qc_view:
-            matching = ["qc_approved", "manufacture_completed"] if status_filter == "qc_approved" else [status_filter]
+            matching = ["qc_approved", "manufacture_completed", "dispatch_completed"] if status_filter == "qc_approved" else [status_filter]
             visible = QC_VISIBLE_STEPS if qc_view else VISIBLE_PRODUCTION_STEPS
             query["status"] = {"$in": matching if status_filter in visible else []}
         else:
-            query["status"] = {"$in": ["qc_approved", "manufacture_completed"]} if status_filter == "qc_approved" else status_filter
+            query["status"] = {"$in": ["qc_approved", "manufacture_completed", "dispatch_completed"]} if status_filter == "qc_approved" else status_filter
     if q.strip():
         import re
         pattern = re.escape(q.strip()[:100])
@@ -1644,7 +1644,7 @@ def lab_overview(user=Depends(current_user)):
             "qc_issue_raised": statuses.get("qc_issues", 0) + collection.count_documents({
                 "status": "issue_raised", **issue_stage_scope(["manufactured"])}),
             "manufacturing_completed": statuses.get("qc_approved", 0) +
-                                       statuses.get("manufacture_completed", 0),
+                                       statuses.get("manufacture_completed", 0) + statuses.get("dispatch_completed", 0),
             "clinics": clinics}
 
 
@@ -1682,7 +1682,7 @@ def qc_overview(user=Depends(current_user)):
             "qc_issue_raised": statuses.get("qc_issues", 0) + statuses.get("issue_raised", 0),
             "qc_issue_resolved": resolved,
             "qc_approval_completed": statuses.get("qc_approved", 0) +
-                                  statuses.get("manufacture_completed", 0),
+                                  statuses.get("manufacture_completed", 0) + statuses.get("dispatch_completed", 0),
             "clinics": clinics}
 
 
@@ -1730,6 +1730,18 @@ class DispatchInput(BaseModel):
         return value
 
 
+class ShippingAddressInput(BaseModel):
+    address: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("address")
+    @classmethod
+    def valid_address(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Enter a shipping address")
+        return value
+
+
 @app.get("/api/dispatch/orders")
 def dispatch_orders(user=Depends(current_user)):
     if user["role"] not in {"dispatch", "admin"}:
@@ -1751,6 +1763,29 @@ def dispatch_detail(order_id: str, user=Depends(current_user)):
     return {"order": public_order(order, user)}
 
 
+@app.patch("/api/dispatch/orders/{order_id}/shipping-address")
+def update_shipping_address(order_id: str, body: ShippingAddressInput, user=Depends(current_user)):
+    if user["role"] not in {"dispatch", "admin"}:
+        raise HTTPException(403, "Dispatch access is restricted")
+    order = get_order(order_id, user)
+    batches = order.get("batches") or []
+    if batches and all(batch["status"] == "dispatch_completed" for batch in batches):
+        raise HTTPException(409, "All batches are already dispatched")
+    if not batches and order["status"] == "dispatch_completed":
+        raise HTTPException(409, "Order is already dispatched")
+    timestamp = now()
+    guard = {"_id": order["_id"], "status": order["status"],
+             "shipping_address": order.get("shipping_address", {"$exists": False})}
+    if batches:
+        guard["batches"] = batches
+    updated = order_store().find_one_and_update(guard, audited_update(
+        {"$set": {"shipping_address": body.address, "updated_at": timestamp}},
+        "Shipping address changed", user, timestamp), return_document=ReturnDocument.AFTER)
+    if updated is None:
+        raise HTTPException(409, "Order changed; reload and try again")
+    return {"order": public_order(updated, user)}
+
+
 @app.post("/api/dispatch/orders/{order_id}/complete")
 def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_user)):
     if user["role"] not in {"dispatch", "admin"}:
@@ -1758,7 +1793,9 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
     order = get_order(order_id, user)
     batches = deepcopy(order.get("batches") or [])
     clinic = order.get("clinic") or {}
-    if any(not str(clinic.get(field) or "").strip() for field in ("name", "business_address", "contact")):
+    shipping_address = order.get("shipping_address") or clinic.get("business_address")
+    if not str(shipping_address or "").strip() or any(
+            not str(clinic.get(field) or "").strip() for field in ("name", "contact")):
         raise HTTPException(422, "Complete the clinic shipping details before dispatch")
     if batches:
         if body.batch_number > len(batches) or batches[body.batch_number - 1]["status"] != "qc_approved":
@@ -1773,13 +1810,17 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
     if body.aligner_count != expected:
         raise HTTPException(422, "Aligner count must match the batch quantity")
     timestamp = now()
-    guard = {"_id": order["_id"], "status": order["status"]}
+    guard = {"_id": order["_id"], "status": order["status"],
+             "shipping_address": order.get("shipping_address", {"$exists": False})}
+    shipping_snapshot = {"clinic_name": clinic["name"], "address": shipping_address,
+                         "contact": clinic["contact"]}
     fields = {}
     if batches:
         guard["batches"] = order["batches"]
         batch = batches[body.batch_number - 1]
         batch.update(status="dispatch_completed", dispatched_count=body.aligner_count,
                      dispatch_reference_number=body.reference_number,
+                     shipping_details=shipping_snapshot,
                      dispatched_at=timestamp, dispatched_by=user["name"])
         fields["batches"] = batches
         if all(item["status"] == "dispatch_completed" for item in batches):
@@ -1789,6 +1830,7 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
     else:
         fields.update(status="dispatch_completed", dispatched_count=body.aligner_count,
                       dispatch_reference_number=body.reference_number,
+                      shipping_details=shipping_snapshot,
                       dispatched_at=timestamp, dispatched_by=user["name"])
     updated = order_store().find_one_and_update(guard, audited_update(
         {"$set": fields, "$push": {"history": {"status": "dispatch_completed", "at": timestamp,

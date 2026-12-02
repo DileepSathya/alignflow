@@ -906,12 +906,13 @@ class _AdminOrderRow extends StatelessWidget {
           .any((entry) => entry is Map && entry['status'] == step);
   static String _statusTone(String status) => status == 'cancelled'
       ? 'red'
-      : {'qc_approved', 'manufacture_completed'}.contains(status)
+      : {'qc_approved', 'manufacture_completed', 'dispatch_completed'}.contains(status)
           ? 'green'
           : 'blue';
   static String _currentStatusLabel(String status) => switch (status) {
         'plan_completed' => 'Doctor review pending',
         'qc_approved' || 'manufacture_completed' => 'Manufacture completed',
+        'dispatch_completed' => 'Dispatch completed',
         _ => orderStatusLabel(status),
       };
   static String _planLabel(Map<String, dynamic> order) {
@@ -928,7 +929,8 @@ class _AdminOrderRow extends StatelessWidget {
         'manufactured',
         'qc_issues',
         'qc_approved',
-        'manufacture_completed'
+        'manufacture_completed',
+        'dispatch_completed'
       }.contains(order['status']);
 
   static String _planTone(Map<String, dynamic> order) =>
@@ -939,7 +941,7 @@ class _AdminOrderRow extends StatelessWidget {
               : 'grey';
   static String _manufacturingLabel(Map<String, dynamic> order) =>
       _reached(order, 'manufactured') ||
-              {'qc_approved', 'manufacture_completed'}.contains(order['status'])
+              {'qc_approved', 'manufacture_completed', 'dispatch_completed'}.contains(order['status'])
           ? 'Completed'
           : {'clinician_approved', 'manufacturing_in_process'}
                   .contains(order['status'])
@@ -948,7 +950,7 @@ class _AdminOrderRow extends StatelessWidget {
   static String _manufacturingTone(Map<String, dynamic> order) =>
       _manufacturingLabel(order) == 'Completed' ? 'green' : 'grey';
   static String _qcLabel(Map<String, dynamic> order) =>
-      {'qc_approved', 'manufacture_completed'}.contains(order['status'])
+      {'qc_approved', 'manufacture_completed', 'dispatch_completed'}.contains(order['status'])
           ? 'Approved'
           : {'manufactured', 'qc_issues'}.contains(order['status'])
               ? 'Pending'
