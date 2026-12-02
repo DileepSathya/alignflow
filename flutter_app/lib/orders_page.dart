@@ -1781,7 +1781,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     );
   }
 
-  Widget documentPanel(Map<String, dynamic> data, String category) {
+  Widget documentPanel(Map<String, dynamic> data, String category,
+      {bool mobilePage = false, VoidCallback? rebuildMobilePage}) {
     final isScan = category == 'scan';
     final title = isScan ? 'Scan Documents' : 'Plan Documents';
     final versions = (data['${category}_versions'] as List? ?? []).cast<Map>();
@@ -1797,70 +1798,127 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           ((isScan && assignedCategory == null) ||
               (document['${category}_version'] ?? 1) == selected);
     }).toList();
-    return panel(
-      '$title (${documents.length})',
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ...[
-            if (versions.isNotEmpty)
-              DropdownButton<int>(
-                value: selected,
-                items: versions.reversed
-                    .map((v) => DropdownMenuItem<int>(
-                        value: v['version'] as int,
-                        child: Text(
-                            'V${v['version']}${v['version'] == latest ? ' (Latest)' : ''}')))
-                    .toList(),
-                onChanged: busy
-                    ? null
-                    : (value) => setState(() {
-                          if (isScan) {
-                            selectedScanVersion = value;
-                          } else {
-                            selectedPlanVersion = value;
-                          }
-                        }),
+    final heading = '$title (${documents.length})';
+    if (!mobilePage && MediaQuery.sizeOf(context).width < 600) {
+      return ListTile(
+        minTileHeight: 52,
+        leading: Icon(
+            isScan
+                ? Icons.document_scanner_outlined
+                : Icons.description_outlined,
+            size: 20,
+            color: const Color(0xFF1B3A6B)),
+        title: Text(heading,
+            style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF1B3A6B))),
+        trailing: const Icon(Icons.chevron_right, size: 18),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (routeContext) => StatefulBuilder(
+            builder: (routeContext, setPageState) => Scaffold(
+              appBar: AppBar(title: Text(title)),
+              body: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    if (order != null)
+                      documentPanel(order!, category, mobilePage: true,
+                          rebuildMobilePage: () {
+                        if (routeContext.mounted) setPageState(() {});
+                      }),
+                  ],
+                ),
               ),
-            if (data['status'] != 'cancelled' &&
-                (isScan || ['planning', 'admin'].contains(widget.role)))
-              OutlinedButton.icon(
-                onPressed: busy
-                    ? null
-                    : () async {
+            ),
+          ),
+        )),
+      );
+    }
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ...[
+          if (versions.isNotEmpty)
+            DropdownButton<int>(
+              value: selected,
+              items: versions.reversed
+                  .map((v) => DropdownMenuItem<int>(
+                      value: v['version'] as int,
+                      child: Text(
+                          'V${v['version']}${v['version'] == latest ? ' (Latest)' : ''}')))
+                  .toList(),
+              onChanged: busy
+                  ? null
+                  : (value) {
+                      setState(() {
                         if (isScan) {
-                          selectedScanVersion = null;
+                          selectedScanVersion = value;
                         } else {
-                          selectedPlanVersion = null;
+                          selectedPlanVersion = value;
                         }
-                        await action(
-                            'POST',
-                            '/api/orders/${widget.orderId}/$category-versions',
-                            {});
-                      },
-                icon: const Icon(Icons.add),
-                label: const Text('Create new version'),
-              ),
-            if (versions.isNotEmpty && documents.isEmpty)
-              Text('No documents in V$selected.'),
-            if (selected != latest)
-              const Text('Historical version · read-only'),
-          ],
-          for (final document in documents) documentTile(data, document),
-          if (documents.isEmpty && versions.isEmpty) const Text('No files yet'),
+                      });
+                      rebuildMobilePage?.call();
+                    },
+            ),
           if (data['status'] != 'cancelled' &&
-              versions.isNotEmpty &&
-              selected == latest &&
               (isScan || ['planning', 'admin'].contains(widget.role)))
             OutlinedButton.icon(
-              onPressed: busy ? null : () => addFiles(category),
-              icon: const Icon(Icons.upload_file),
-              label: const Text('Upload documents'),
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (isScan) {
+                        selectedScanVersion = null;
+                      } else {
+                        selectedPlanVersion = null;
+                      }
+                      final operation = action(
+                          'POST',
+                          '/api/orders/${widget.orderId}/$category-versions',
+                          {});
+                      rebuildMobilePage?.call();
+                      await operation;
+                      rebuildMobilePage?.call();
+                    },
+              icon: const Icon(Icons.add),
+              label: const Text('Create new version'),
             ),
+          if (versions.isNotEmpty && documents.isEmpty)
+            Text('No documents in V$selected.'),
+          if (selected != latest) const Text('Historical version · read-only'),
         ],
-      ),
-      section: '${category}_documents',
+        for (final document in documents) documentTile(data, document),
+        if (documents.isEmpty && versions.isEmpty) const Text('No files yet'),
+        if (data['status'] != 'cancelled' &&
+            versions.isNotEmpty &&
+            selected == latest &&
+            (isScan || ['planning', 'admin'].contains(widget.role)))
+          OutlinedButton.icon(
+            onPressed: busy
+                ? null
+                : () async {
+                    final upload = addFiles(category);
+                    rebuildMobilePage?.call();
+                    await upload;
+                    rebuildMobilePage?.call();
+                  },
+            icon: const Icon(Icons.upload_file),
+            label: const Text('Upload documents'),
+          ),
+      ],
     );
+    if (mobilePage) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(heading),
+          const Divider(),
+          if (error != null) Text(error!, style: const TextStyle(color: Colors.red)),
+          content,
+        ],
+      );
+    }
+    return panel(heading, content, section: '${category}_documents');
   }
 
   Widget documentTile(Map<String, dynamic> data, Map document) {
