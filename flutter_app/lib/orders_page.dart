@@ -921,8 +921,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
   }
 
   Future<void> submitPlan() async {
-    int? quantity;
-    if (batchNumber == null) {
+    int? quantity = (order?['pending_aligner_quantity'] ??
+        order?['aligner_quantity']) as int?;
+    if (batchNumber == null && quantity == null) {
       quantity = await showDialog<int>(
           context: context,
           builder: (context) => StatefulBuilder(
