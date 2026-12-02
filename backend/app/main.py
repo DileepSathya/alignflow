@@ -1755,6 +1755,15 @@ def dispatch_orders(user=Depends(current_user)):
                        for row in rows]}
 
 
+@app.get("/api/dispatch/dispatched-orders")
+def dispatched_orders(user=Depends(current_user)):
+    if user["role"] not in {"dispatch", "admin"}:
+        raise HTTPException(403, "Dispatch access is restricted")
+    rows = order_store().find({"status": "dispatch_completed"}).sort("updated_at", DESCENDING)
+    return {"orders": [{"order_id": row["order_id"], "clinic": row.get("clinic", {})}
+                       for row in rows]}
+
+
 @app.get("/api/dispatch/orders/{order_id}")
 def dispatch_detail(order_id: str, user=Depends(current_user)):
     if user["role"] not in {"dispatch", "admin"}:
@@ -1832,6 +1841,7 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
                       dispatch_reference_number=body.reference_number,
                       shipping_details=shipping_snapshot,
                       dispatched_at=timestamp, dispatched_by=user["name"])
+    fields["updated_at"] = timestamp
     updated = order_store().find_one_and_update(guard, audited_update(
         {"$set": fields, "$push": {"history": {"status": "dispatch_completed", "at": timestamp,
         "by": user["name"], "batch_number": body.batch_number}}}, "Dispatch completed", user,

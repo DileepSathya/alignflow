@@ -193,7 +193,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
       'clinician' => ['/clinic/dashboard', '/clinic/orders'],
       'planning' => ['/planning/orders', '/planning/qc'],
       'production' => ['/production/orders', '/production/qc'],
-      'dispatch' => ['/dispatch/orders'],
+      'dispatch' => ['/dispatch/orders', '/dispatch/dispatched-orders'],
       _ => ['/scanner/orders'],
     };
     final issuePath = '${allowedPrefix}issues';
@@ -248,7 +248,8 @@ class AppRouter extends RouterDelegate<AppRoutePath>
         QcOrdersPage(api: api, user: user!, onLogout: logout),
       'planning' => CadOrdersPage(api: api, user: user!, onLogout: logout),
       'production' => LabOrdersPage(api: api, user: user!, onLogout: logout),
-      'dispatch' => DispatchPage(api: api, user: user!, onLogout: logout),
+      'dispatch' => DispatchPage(api: api, user: user!, onLogout: logout,
+          showDispatched: safeSection == '/dispatch/dispatched-orders'),
       _ => TeamPage(api: api, user: user!, onLogout: logout),
     };
     return Navigator(

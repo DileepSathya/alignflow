@@ -9,17 +9,20 @@ import 'demo_style.dart';
 import 'role_shell.dart';
 
 class DispatchPage extends StatefulWidget {
-  const DispatchPage({super.key, required this.api, required this.user, required this.onLogout});
+  const DispatchPage({super.key, required this.api, required this.user,
+    required this.onLogout, required this.showDispatched});
   final Api api;
   final Map<String, dynamic> user;
   final VoidCallback onLogout;
+  final bool showDispatched;
 
   @override
   State<DispatchPage> createState() => _DispatchPageState();
 }
 
 class _DispatchPageState extends State<DispatchPage> {
-  late Future<Map<String, dynamic>> orders = widget.api.request('GET', '/api/dispatch/orders');
+  late Future<Map<String, dynamic>> orders = widget.api.request('GET',
+    widget.showDispatched ? '/api/dispatch/dispatched-orders' : '/api/dispatch/orders');
   final search = TextEditingController();
   String query = '';
 
@@ -27,7 +30,8 @@ class _DispatchPageState extends State<DispatchPage> {
   void dispose() { search.dispose(); super.dispose(); }
 
   void refresh() => setState(() {
-        orders = widget.api.request('GET', '/api/dispatch/orders');
+        orders = widget.api.request('GET', widget.showDispatched
+          ? '/api/dispatch/dispatched-orders' : '/api/dispatch/orders');
       });
 
   Future<void> openOrder(String orderId) async {
@@ -40,7 +44,7 @@ class _DispatchPageState extends State<DispatchPage> {
     final compact = MediaQuery.sizeOf(context).width <= 900;
     final username = widget.user['username']?.toString() ?? '';
     return RoleShell(
-      title: 'Dispatch Orders',
+      title: widget.showDispatched ? 'Dispatched orders' : 'Dispatch Orders',
       sidebar: Container(
         color: Colors.white,
         padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
@@ -64,11 +68,20 @@ class _DispatchPageState extends State<DispatchPage> {
             ]),
           ),
           const SizedBox(height: 24),
-          ListTile(dense: true, selected: true, selectedTileColor: DemoStyle.accentSoft,
+          ListTile(dense: true, selected: !widget.showDispatched,
+            selectedTileColor: DemoStyle.accentSoft,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10),
               side: const BorderSide(color: DemoStyle.accent)),
             leading: const Icon(Icons.local_shipping_outlined, size: 19, color: DemoStyle.accent),
-            title: const Text('Orders', style: TextStyle(fontSize: 13, color: DemoStyle.accent))),
+            title: const Text('Orders', style: TextStyle(fontSize: 13)),
+            onTap: () => AppRouter.of(context).go('/dispatch/orders')),
+          ListTile(dense: true, selected: widget.showDispatched,
+            selectedTileColor: DemoStyle.accentSoft,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10),
+              side: const BorderSide(color: DemoStyle.accent)),
+            leading: const Icon(Icons.inventory_2_outlined, size: 19, color: DemoStyle.accent),
+            title: const Text('Dispatched orders', style: TextStyle(fontSize: 13)),
+            onTap: () => AppRouter.of(context).go('/dispatch/dispatched-orders')),
           const Spacer(),
           const Divider(),
           OutlinedButton(onPressed: () async {
@@ -88,11 +101,13 @@ class _DispatchPageState extends State<DispatchPage> {
               '${order['order_id']} ${(order['clinic'] as Map?)?['name'] ?? ''}'
                 .toLowerCase().contains(query)).toList();
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const DemoPageHeading(title: 'Dispatch Orders',
-                subtitle: 'QC approved orders awaiting dispatch.'),
+              DemoPageHeading(title: widget.showDispatched ? 'Dispatched orders' : 'Dispatch Orders',
+                subtitle: widget.showDispatched
+                  ? 'Orders with every batch dispatched.'
+                  : 'QC approved orders awaiting dispatch.'),
               const SizedBox(height: 20),
               Align(alignment: Alignment.centerLeft,
-                child: ChoiceChip(label: Text('Awaiting dispatch  ${all.length}'),
+                child: ChoiceChip(label: Text('${widget.showDispatched ? 'Dispatched' : 'Awaiting dispatch'}  ${all.length}'),
                   selected: true, selectedColor: DemoStyle.accent,
                   labelStyle: const TextStyle(color: Colors.white),
                   showCheckmark: false, onSelected: (_) {})),
@@ -108,7 +123,8 @@ class _DispatchPageState extends State<DispatchPage> {
                   ? const Center(child: CircularProgressIndicator())
                   : rows.isEmpty
                     ? Center(child: Text(query.isEmpty
-                        ? 'No QC approved orders awaiting dispatch.' : 'No matching orders.'))
+                        ? widget.showDispatched ? 'No dispatched orders yet.'
+                          : 'No QC approved orders awaiting dispatch.' : 'No matching orders.'))
                     : compact
                       ? ListView.separated(itemCount: rows.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 8),
@@ -274,7 +290,8 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
         : batches;
     final current = schedule.indexWhere((batch) => batch['status'] != 'dispatch_completed');
     final viewed = selectedBatch != null && selectedBatch! < schedule.length &&
-        schedule[selectedBatch!]['status'] == 'dispatch_completed' ? selectedBatch! : current;
+        schedule[selectedBatch!]['status'] == 'dispatch_completed' ? selectedBatch! :
+        current < 0 && schedule.isNotEmpty ? schedule.length - 1 : current;
     final readOnly = viewed >= 0 && schedule[viewed]['status'] == 'dispatch_completed';
     final expected = current < 0 ? null : schedule[current]['quantity'] as int?;
     final entered = int.tryParse(count.text);
