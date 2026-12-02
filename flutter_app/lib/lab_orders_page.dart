@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'demo_style.dart';
 import 'app_router.dart';
+import 'sidebar_counts.dart';
 
 const _labTabs = <(String, String)>[
   ('', 'All orders'),
@@ -43,6 +44,8 @@ class _LabOrdersPageState extends State<LabOrdersPage> {
   @override
   void initState() {
     super.initState();
+    final cached = SidebarCounts.get(widget.api, 'production_orders');
+    if (cached != null) overview = {'all_orders': cached};
     refreshOverview();
     refresh();
   }
@@ -56,6 +59,7 @@ class _LabOrdersPageState extends State<LabOrdersPage> {
   Future<void> refreshOverview() async {
     try {
       final data = await widget.api.request('GET', '/api/lab/overview');
+      SidebarCounts.set(widget.api, 'production_orders', data['all_orders'] as int);
       if (mounted) setState(() => overview = data);
     } catch (e) {
       if (mounted) setState(() => error = e.toString());

@@ -5,6 +5,7 @@ import 'api.dart';
 import 'demo_style.dart';
 import 'orders_page.dart';
 import 'app_router.dart';
+import 'sidebar_counts.dart';
 
 const _tabs = <(String, String)>[
   ('', 'All orders'),
@@ -45,6 +46,8 @@ class _CadOrdersPageState extends State<CadOrdersPage> {
   @override
   void initState() {
     super.initState();
+    final cached = SidebarCounts.get(widget.api, 'planning_orders');
+    if (cached != null) overview = {'all_orders': cached};
     refreshOverview();
     refresh();
   }
@@ -58,6 +61,7 @@ class _CadOrdersPageState extends State<CadOrdersPage> {
   Future<void> refreshOverview() async {
     try {
       final data = await widget.api.request('GET', '/api/cad/overview');
+      SidebarCounts.set(widget.api, 'planning_orders', data['all_orders'] as int);
       if (mounted) setState(() => overview = data);
     } catch (e) {
       if (mounted) setState(() => error = e.toString());

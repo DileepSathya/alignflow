@@ -9,6 +9,7 @@ import 'demo_style.dart';
 import 'orders_page.dart';
 import 'clinic_approvals.dart';
 import 'app_router.dart';
+import 'sidebar_counts.dart';
 
 class AdminWorkspace extends StatefulWidget {
   final Api api;
@@ -29,7 +30,15 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
   late String section = widget.initialSection;
   int? focusedClinicId;
   String? focusedClinicName;
-  int orderCount = 0, userCount = 0;
+  int? orderCount, userCount;
+
+  @override
+  void initState() {
+    super.initState();
+    orderCount = SidebarCounts.get(widget.api, 'admin_orders');
+    userCount = SidebarCounts.get(widget.api, 'admin_users');
+    refreshCounts();
+  }
   final sections = const [
     'All orders',
     'Planning',
@@ -52,6 +61,8 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
   Future<void> refreshCounts() async {
     try {
       final data = await widget.api.request('GET', '/api/admin/overview');
+      SidebarCounts.set(widget.api, 'admin_orders', data['total_orders'] as int);
+      SidebarCounts.set(widget.api, 'admin_users', data['users'] as int);
       if (mounted) {
         setState(() {
           orderCount = data['total_orders'] as int;
@@ -134,7 +145,7 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
                                                   borderRadius: BorderRadius.circular(
                                                       20)),
                                               child: Text(
-                                                  '${i == 0 ? orderCount : userCount}',
+                                                  '${(i == 0 ? orderCount : userCount) ?? '—'}',
                                                   style: const TextStyle(
                                                       fontSize: 11)))
                                           : null,
@@ -218,6 +229,8 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
               userId: widget.user['id'] as int,
               onOverviewChanged: (data) {
                 if (mounted) {
+                  SidebarCounts.set(widget.api, 'admin_orders', data['total_orders'] as int);
+                  SidebarCounts.set(widget.api, 'admin_users', data['users'] as int);
                   setState(() {
                     orderCount = data['total_orders'] as int;
                     userCount = data['users'] as int;

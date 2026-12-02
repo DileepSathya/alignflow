@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'demo_style.dart';
 import 'app_router.dart';
+import 'sidebar_counts.dart';
 
 const _qcTabs = <(String, String)>[
   ('', 'All orders'),
@@ -32,6 +33,7 @@ class _QcOrdersPageState extends State<QcOrdersPage> {
   final search = TextEditingController();
   List<Map<String, dynamic>> orders = [];
   Map<String, dynamic> overview = {};
+  int? teamOrderCount;
   String group = 'qc_approval_pending', query = '';
   int? clinicId;
   int page = 1, total = 0;
@@ -41,7 +43,12 @@ class _QcOrdersPageState extends State<QcOrdersPage> {
   @override
   void initState() {
     super.initState();
+    if (!widget.embedded) {
+      teamOrderCount = SidebarCounts.get(widget.api,
+          widget.user['role'] == 'planning' ? 'planning_orders' : 'production_orders');
+    }
     refreshOverview();
+    if (!widget.embedded) refreshTeamOrderCount();
     refresh();
   }
 
@@ -58,6 +65,18 @@ class _QcOrdersPageState extends State<QcOrdersPage> {
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
+  }
+
+  Future<void> refreshTeamOrderCount() async {
+    final planning = widget.user['role'] == 'planning';
+    try {
+      final data = await widget.api.request(
+          'GET', planning ? '/api/cad/overview' : '/api/lab/overview');
+      final count = data['all_orders'] as int;
+      SidebarCounts.set(widget.api,
+          planning ? 'planning_orders' : 'production_orders', count);
+      if (mounted) setState(() => teamOrderCount = count);
+    } catch (_) {}
   }
 
   Future<void> refresh() async {
@@ -93,6 +112,7 @@ class _QcOrdersPageState extends State<QcOrdersPage> {
     await AppRouter.of(context)
         .openOrder(order['order_id'] as String, qcMode: true);
     refreshOverview();
+    if (!widget.embedded) refreshTeamOrderCount();
     refresh();
   }
 
@@ -154,7 +174,7 @@ class _QcOrdersPageState extends State<QcOrdersPage> {
                 decoration: BoxDecoration(
                     color: const Color(0xFFBCE2DE),
                     borderRadius: BorderRadius.circular(20)),
-                child: Text('${overview['all_orders'] ?? '—'}',
+                child: Text('${teamOrderCount ?? '—'}',
                     style: const TextStyle(fontSize: 11)))),
         ListTile(
             dense: true,

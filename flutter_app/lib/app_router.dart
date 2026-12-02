@@ -14,6 +14,7 @@ import 'orders_page.dart';
 import 'qc_orders_page.dart';
 import 'dispatch_page.dart';
 import 'team_page.dart';
+import 'sidebar_counts.dart';
 
 class AppRoutePath {
   final String path;
@@ -83,6 +84,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
   }
 
   void logout() {
+    SidebarCounts.clear(api);
     user = null;
     path = '/login';
     notifyListeners();

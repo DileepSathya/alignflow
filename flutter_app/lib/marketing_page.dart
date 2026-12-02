@@ -5,6 +5,7 @@ import 'api.dart';
 import 'orders_page.dart';
 import 'demo_style.dart';
 import 'app_router.dart';
+import 'sidebar_counts.dart';
 
 const _teal = Color(0xFF0B7A75);
 const _ink = Color(0xFF10242B);
@@ -32,12 +33,14 @@ class _MarketingPageState extends State<MarketingPage> {
   bool loading = true;
   String? error;
   late String section = widget.initialSection;
-  int orderCount = 0;
+  int? orderCount;
 
   @override
   void initState() {
     super.initState();
+    orderCount = SidebarCounts.get(widget.api, 'marketing_orders');
     refresh();
+    refreshOrderCount();
     search.addListener(() => setState(() {}));
   }
 
@@ -60,6 +63,15 @@ class _MarketingPageState extends State<MarketingPage> {
     } finally {
       if (mounted) setState(() => loading = false);
     }
+  }
+
+  Future<void> refreshOrderCount() async {
+    try {
+      final result = await widget.api.request('GET', '/api/orders?page=1&limit=1');
+      final count = result['total'] as int;
+      SidebarCounts.set(widget.api, 'marketing_orders', count);
+      if (mounted) setState(() => orderCount = count);
+    } catch (_) {}
   }
 
   Future<void> edit([Map<String, dynamic>? clinic]) async {
@@ -218,7 +230,7 @@ class _MarketingPageState extends State<MarketingPage> {
         ]),
       );
 
-  Widget navItem(String name, IconData icon, int count) => Padding(
+  Widget navItem(String name, IconData icon, int? count) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
         child: Material(
             color:
@@ -243,7 +255,7 @@ class _MarketingPageState extends State<MarketingPage> {
                             : DemoStyle.surface2,
                         borderRadius: BorderRadius.circular(20)),
                     child:
-                        Text('$count', style: const TextStyle(fontSize: 11))),
+                        Text('${count ?? '—'}', style: const TextStyle(fontSize: 11))),
                 selected: section == name,
                 onTap: () {
                   if (MediaQuery.sizeOf(context).width < 900)
@@ -278,6 +290,7 @@ class _MarketingPageState extends State<MarketingPage> {
                     user: widget.user,
                     onTotalChanged: (value) {
                       if (mounted && orderCount != value) {
+                        SidebarCounts.set(widget.api, 'marketing_orders', value);
                         setState(() => orderCount = value);
                       }
                     })

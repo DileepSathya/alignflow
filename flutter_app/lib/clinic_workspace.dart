@@ -1,6 +1,7 @@
 import 'branding.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'sidebar_counts.dart';
 import 'clinic_dashboard.dart';
 import 'orders_page.dart';
 import 'role_shell.dart';
@@ -26,19 +27,27 @@ class ClinicWorkspace extends StatefulWidget {
 
 class _ClinicWorkspaceState extends State<ClinicWorkspace> {
   Map<String, dynamic>? clinic;
+  int? doctorCount;
   String? error;
   late String section = widget.initialSection;
   @override
   void initState() {
     super.initState();
+    doctorCount = SidebarCounts.get(widget.api, 'clinic_doctors');
     refresh();
   }
 
   Future<void> refresh() async {
     try {
       final data = await widget.api.request('GET', '/api/my-clinic');
+      final loadedClinic = data['clinic'] as Map<String, dynamic>;
+      final count = (loadedClinic['clinicians'] as List?)?.length ?? 0;
+      SidebarCounts.set(widget.api, 'clinic_doctors', count);
       if (mounted)
-        setState(() => clinic = data['clinic'] as Map<String, dynamic>);
+        setState(() {
+          clinic = loadedClinic;
+          doctorCount = count;
+        });
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
@@ -140,7 +149,7 @@ class _ClinicWorkspaceState extends State<ClinicWorkspace> {
                                     ? DemoStyle.accent
                                     : DemoStyle.ink)),
                         trailing: item.$1 == 'Doctors'
-                            ? Text('${people.length}',
+                            ? Text('${doctorCount ?? '—'}',
                                 style: const TextStyle(fontSize: 11))
                             : null,
                         onTap: () {
