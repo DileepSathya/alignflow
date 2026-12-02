@@ -408,7 +408,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                               label: Text('Call $phone')),
                         ])),
                       const SizedBox(height: 20),
-                      Text('2. Pack batch ${current + 1}', style: Theme.of(context).textTheme.titleMedium),
+                      Text('2. No. of Aligners packed', style: Theme.of(context).textTheme.titleMedium),
                       const SizedBox(height: 12),
                       LayoutBuilder(builder: (context, constraints) {
                         final countField = TextField(controller: count,
