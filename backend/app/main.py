@@ -43,7 +43,7 @@ SCANNER_CHECKLIST = CONFIG["scanner_checklist"]
 def load_teams():
     teams = CONFIG["teams"]
     ids = [team["id"] for team in teams]
-    if set(ids) != {"marketing", "scanner", "planning", "production"} or len(ids) != 4 or any(
+    if set(ids) != {"marketing", "scanner", "planning", "production", "dispatch"} or len(ids) != 5 or any(
         not isinstance(team.get("id"), str) or not isinstance(team.get("labels"), str)
         or not team["id"] or not team["labels"].strip() or team["id"] == "admin"
         for team in teams
@@ -146,7 +146,7 @@ def migrate_clinic_attribution():
                         "WHEN 'qc' THEN 'planning' ELSE role END "
                         "WHERE role IN ('cad', 'lab', 'qc')")
             cur.execute("ALTER TABLE users ADD CONSTRAINT users_role_check "
-                        "CHECK (role IN ('admin', 'marketing', 'scanner', 'planning', 'production', 'clinic_admin', 'clinician'))")
+                        "CHECK (role IN ('admin', 'marketing', 'scanner', 'planning', 'production', 'dispatch', 'clinic_admin', 'clinician'))")
 
 
 def hash_password(password: str) -> str:
@@ -786,7 +786,7 @@ def batch_transition(order, number, target, fields, guard):
     if open_batches:
         fields.update(batches=batches, status="issue_raised", current_batch=min(open_batches))
     elif order.get("independent_batches"):
-        current = next((i for i, batch in enumerate(batches, 1) if batch["status"] != "qc_approved"), len(batches))
+        current = next((i for i, batch in enumerate(batches, 1) if batch["status"] not in {"qc_approved", "dispatch_completed"}), len(batches))
         batch = batches[current - 1]
         if batch["status"] == "upcoming":
             batch["status"] = "planning_in_progress"
@@ -798,7 +798,7 @@ def batch_transition(order, number, target, fields, guard):
         fields.update(sequential_batch_fields(order, batches))
 
 def sequential_batch_fields(order, batches):
-    current = next((i for i, b in enumerate(batches, 1) if b["status"] != "qc_approved"), len(batches))
+    current = next((i for i, b in enumerate(batches, 1) if b["status"] not in {"qc_approved", "dispatch_completed"}), len(batches))
     if batches[current - 1]["status"] == "upcoming":
         batches[current - 1]["status"] = "awaiting_batch_request" if current > 1 else "planning_in_progress"
     for later in batches[current:]:
@@ -1716,6 +1716,91 @@ def order_detail(order_id: str, user=Depends(current_user)):
     return {"order": {**public_order(doc, user), "can_prepare_documents": can_prepare_documents(doc, user)}}
 
 
+class DispatchInput(BaseModel):
+    batch_number: int = Field(ge=1)
+    aligner_count: int = Field(ge=1)
+    reference_number: str = Field(min_length=1, max_length=100)
+
+    @field_validator("reference_number")
+    @classmethod
+    def valid_reference_number(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Enter a reference number")
+        return value
+
+
+@app.get("/api/dispatch/orders")
+def dispatch_orders(user=Depends(current_user)):
+    if user["role"] not in {"dispatch", "admin"}:
+        raise HTTPException(403, "Dispatch access is restricted")
+    rows = order_store().find({"$or": [
+        {"batches": {"$elemMatch": {"status": "qc_approved"}}},
+        {"status": "qc_approved", "batches": {"$exists": False}},
+        {"status": "qc_approved", "batches": []},
+    ]}).sort("created_at", DESCENDING)
+    return {"orders": [{"order_id": row["order_id"], "clinic": row.get("clinic", {})}
+                       for row in rows]}
+
+
+@app.get("/api/dispatch/orders/{order_id}")
+def dispatch_detail(order_id: str, user=Depends(current_user)):
+    if user["role"] not in {"dispatch", "admin"}:
+        raise HTTPException(403, "Dispatch access is restricted")
+    order = get_order(order_id, user)
+    return {"order": public_order(order, user)}
+
+
+@app.post("/api/dispatch/orders/{order_id}/complete")
+def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_user)):
+    if user["role"] not in {"dispatch", "admin"}:
+        raise HTTPException(403, "Dispatch access is restricted")
+    order = get_order(order_id, user)
+    batches = deepcopy(order.get("batches") or [])
+    clinic = order.get("clinic") or {}
+    if any(not str(clinic.get(field) or "").strip() for field in ("name", "business_address", "contact")):
+        raise HTTPException(422, "Complete the clinic shipping details before dispatch")
+    if batches:
+        if body.batch_number > len(batches) or batches[body.batch_number - 1]["status"] != "qc_approved":
+            raise HTTPException(409, "Batch is not QC approved")
+        if any(batch["status"] != "dispatch_completed" for batch in batches[:body.batch_number - 1]):
+            raise HTTPException(409, "Earlier batches must be dispatched first")
+        expected = batches[body.batch_number - 1]["quantity"]
+    else:
+        if body.batch_number != 1 or order["status"] != "qc_approved":
+            raise HTTPException(409, "Order is not QC approved")
+        expected = order.get("aligner_quantity")
+    if body.aligner_count != expected:
+        raise HTTPException(422, "Aligner count must match the batch quantity")
+    timestamp = now()
+    guard = {"_id": order["_id"], "status": order["status"]}
+    fields = {}
+    if batches:
+        guard["batches"] = order["batches"]
+        batch = batches[body.batch_number - 1]
+        batch.update(status="dispatch_completed", dispatched_count=body.aligner_count,
+                     dispatch_reference_number=body.reference_number,
+                     dispatched_at=timestamp, dispatched_by=user["name"])
+        fields["batches"] = batches
+        if all(item["status"] == "dispatch_completed" for item in batches):
+            fields["status"] = "dispatch_completed"
+        elif order["status"] == "qc_approved" and not any(item["status"] == "qc_approved" for item in batches):
+            fields["status"] = batches[order.get("current_batch", 1) - 1]["status"]
+    else:
+        fields.update(status="dispatch_completed", dispatched_count=body.aligner_count,
+                      dispatch_reference_number=body.reference_number,
+                      dispatched_at=timestamp, dispatched_by=user["name"])
+    updated = order_store().find_one_and_update(guard, audited_update(
+        {"$set": fields, "$push": {"history": {"status": "dispatch_completed", "at": timestamp,
+        "by": user["name"], "batch_number": body.batch_number}}}, "Dispatch completed", user,
+        timestamp, batch_number=body.batch_number, aligner_count=body.aligner_count,
+        reference_number=body.reference_number),
+        return_document=ReturnDocument.AFTER)
+    if updated is None:
+        raise HTTPException(409, "Order changed; reload and try again")
+    return {"order": public_order(updated, user)}
+
+
 def activity_time(value):
     if isinstance(value, str):
         try:
@@ -2200,7 +2285,7 @@ def request_batch(order_id: str, body: BatchRequestInput, user=Depends(current_u
     batches = order.get("batches") or []
     if (number is None or number < 2 or number > len(batches) or
             number != order.get("current_batch") or
-            batches[number - 2]["status"] != "qc_approved" or
+            batches[number - 2]["status"] not in {"qc_approved", "dispatch_completed"} or
             batches[number - 1]["status"] not in {"awaiting_batch_request", "upcoming"} or
             any(issue.get("resolved_at") is None for issue in order.get("issues", []))):
         raise HTTPException(409, "Batch is not ready for request")

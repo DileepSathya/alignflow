@@ -1,0 +1,378 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api.dart';
+import 'app_router.dart';
+import 'branding.dart';
+import 'demo_style.dart';
+import 'role_shell.dart';
+
+class DispatchPage extends StatefulWidget {
+  const DispatchPage({super.key, required this.api, required this.user, required this.onLogout});
+  final Api api;
+  final Map<String, dynamic> user;
+  final VoidCallback onLogout;
+
+  @override
+  State<DispatchPage> createState() => _DispatchPageState();
+}
+
+class _DispatchPageState extends State<DispatchPage> {
+  late Future<Map<String, dynamic>> orders = widget.api.request('GET', '/api/dispatch/orders');
+  final search = TextEditingController();
+  String query = '';
+
+  @override
+  void dispose() { search.dispose(); super.dispose(); }
+
+  void refresh() => setState(() {
+        orders = widget.api.request('GET', '/api/dispatch/orders');
+      });
+
+  Future<void> openOrder(String orderId) async {
+    await AppRouter.of(context).openOrder(orderId);
+    if (mounted) refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width <= 900;
+    final username = widget.user['username']?.toString() ?? '';
+    return RoleShell(
+      title: 'Dispatch Orders',
+      sidebar: Container(
+        color: Colors.white,
+        padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: BrandLogo()),
+          const SizedBox(height: 24),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: DemoStyle.accentSoft,
+              border: Border.all(color: DemoStyle.line), borderRadius: BorderRadius.circular(12)),
+            child: Row(children: [
+              CircleAvatar(radius: 16, backgroundColor: const Color(0xFFBCE2DE),
+                child: Text(username.isEmpty ? 'D' : username[0].toUpperCase(),
+                  style: const TextStyle(color: DemoStyle.accent))),
+              const SizedBox(width: 8),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(username, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const Text('Dispatch team', style: TextStyle(fontSize: 11, color: DemoStyle.muted)),
+              ])),
+            ]),
+          ),
+          const SizedBox(height: 24),
+          ListTile(dense: true, selected: true, selectedTileColor: DemoStyle.accentSoft,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10),
+              side: const BorderSide(color: DemoStyle.accent)),
+            leading: const Icon(Icons.local_shipping_outlined, size: 19, color: DemoStyle.accent),
+            title: const Text('Orders', style: TextStyle(fontSize: 13, color: DemoStyle.accent))),
+          const Spacer(),
+          const Divider(),
+          OutlinedButton(onPressed: () async {
+            await widget.api.logout();
+            widget.onLogout();
+          }, child: const Text('Log out')),
+        ]),
+      ),
+      content: Center(child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1180),
+        child: Padding(padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
+          child: FutureBuilder<Map<String, dynamic>>(
+          future: orders,
+          builder: (context, snapshot) {
+            final all = (snapshot.data?['orders'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+            final rows = all.where((order) =>
+              '${order['order_id']} ${(order['clinic'] as Map?)?['name'] ?? ''}'
+                .toLowerCase().contains(query)).toList();
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const DemoPageHeading(title: 'Dispatch Orders',
+                subtitle: 'QC approved orders awaiting dispatch.'),
+              const SizedBox(height: 20),
+              Align(alignment: Alignment.centerLeft,
+                child: ChoiceChip(label: Text('Awaiting dispatch  ${all.length}'),
+                  selected: true, selectedColor: DemoStyle.accent,
+                  labelStyle: const TextStyle(color: Colors.white),
+                  showCheckmark: false, onSelected: (_) {})),
+              const SizedBox(height: 16),
+              TextField(controller: search,
+                decoration: const InputDecoration(prefixIcon: Icon(Icons.search),
+                  hintText: 'Search order ID or clinic name'),
+                onChanged: (value) => setState(() => query = value.trim().toLowerCase())),
+              const SizedBox(height: 16),
+              Expanded(child: snapshot.hasError
+                ? Center(child: Text('${snapshot.error}', style: const TextStyle(color: DemoStyle.danger)))
+                : !snapshot.hasData
+                  ? const Center(child: CircularProgressIndicator())
+                  : rows.isEmpty
+                    ? Center(child: Text(query.isEmpty
+                        ? 'No QC approved orders awaiting dispatch.' : 'No matching orders.'))
+                    : compact
+                      ? ListView.separated(itemCount: rows.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          itemBuilder: (_, i) {
+                            final clinic = rows[i]['clinic'] as Map? ?? {};
+                            return DemoPanel(child: ListTile(
+                              onTap: () => openOrder('${rows[i]['order_id']}'),
+                              title: Text('${rows[i]['order_id']}',
+                                style: const TextStyle(fontWeight: FontWeight.w700)),
+                              subtitle: Text('${clinic['name'] ?? ''}  ·  ${clinic['contact'] ?? ''}'),
+                              trailing: OutlinedButton(
+                                onPressed: () => openOrder('${rows[i]['order_id']}'),
+                                child: const Text('View'))));
+                          })
+                      : Align(alignment: Alignment.topCenter,
+                          child: SingleChildScrollView(child: DemoPanel(
+                            child: Column(children: [
+                              Container(color: DemoStyle.surface2,
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                child: const Row(children: [
+                                  Expanded(flex: 2, child: _DispatchHeading('ORDER ID')),
+                                  Expanded(flex: 3, child: _DispatchHeading('CLINIC NAME')),
+                                  Expanded(flex: 2, child: _DispatchHeading('CONTACT')),
+                                  SizedBox(width: 76, child: Align(alignment: Alignment.centerRight,
+                                    child: _DispatchHeading('DETAILS'))),
+                                ])),
+                              for (final order in rows) ...[
+                                const Divider(height: 1, color: DemoStyle.line),
+                                InkWell(onTap: () => openOrder('${order['order_id']}'),
+                                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                                  child: Row(children: [
+                                    Expanded(flex: 2, child: Text('${order['order_id']}',
+                                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12,
+                                        color: DemoStyle.muted))),
+                                    Expanded(flex: 3, child: Text('${(order['clinic'] as Map?)?['name'] ?? ''}',
+                                      style: const TextStyle(fontWeight: FontWeight.w700))),
+                                    Expanded(flex: 2, child: Text('${(order['clinic'] as Map?)?['contact'] ?? ''}',
+                                      style: const TextStyle(color: DemoStyle.muted))),
+                                    SizedBox(width: 76, child: Align(alignment: Alignment.centerRight,
+                                      child: OutlinedButton(onPressed: () => openOrder('${order['order_id']}'),
+                                        style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 11)),
+                                        child: const Text('View')))),
+                                  ]))),
+                              ],
+                            ]))))),
+            ]);
+          },
+        )),
+      )),
+    );
+  }
+}
+
+class _DispatchHeading extends StatelessWidget {
+  const _DispatchHeading(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(text,
+    style: const TextStyle(fontSize: 10, letterSpacing: 1,
+      fontWeight: FontWeight.w700, color: DemoStyle.muted));
+}
+
+class DispatchDetailsPage extends StatefulWidget {
+  const DispatchDetailsPage({super.key, required this.api, required this.orderId});
+  final Api api;
+  final String orderId;
+
+  @override
+  State<DispatchDetailsPage> createState() => _DispatchDetailsPageState();
+}
+
+class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
+  final count = TextEditingController();
+  final referenceNumber = TextEditingController();
+  Map<String, dynamic>? order;
+  String? error;
+  String? success;
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final result = await widget.api.request('GET', '/api/dispatch/orders/${Uri.encodeComponent(widget.orderId)}');
+      if (mounted) setState(() { order = result['order'] as Map<String, dynamic>; error = null; count.clear(); referenceNumber.clear(); });
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
+  Future<void> complete(int batchNumber, int quantity) async {
+    final clinic = order!['clinic'] as Map? ?? {};
+    final confirmed = await showDialog<bool>(context: context, builder: (dialogContext) =>
+      AlertDialog(title: Text('Dispatch batch $batchNumber?'),
+        content: Text('${order!['order_id']} · ${clinic['name'] ?? ''}\n$quantity aligners\nRef: ${referenceNumber.text.trim()}'),
+        actions: [TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Confirm dispatch'))]));
+    if (confirmed != true || !mounted) return;
+    setState(() { busy = true; error = null; });
+    try {
+      await widget.api.request('POST', '/api/dispatch/orders/${Uri.encodeComponent(widget.orderId)}/complete',
+          {'batch_number': batchNumber, 'aligner_count': quantity,
+           'reference_number': referenceNumber.text.trim()});
+      await load();
+      if (mounted) {
+        final allDispatched = (order?['batches'] as List?)?.every(
+          (batch) => batch['status'] == 'dispatch_completed') ??
+          order?['status'] == 'dispatch_completed';
+        setState(() => success = allDispatched
+            ? 'Batch $batchNumber dispatched. Order complete.'
+            : 'Batch $batchNumber dispatched. Batch ${batchNumber + 1} is next.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  void dispose() { count.dispose(); referenceNumber.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final batches = (order?['batches'] as List<dynamic>?)?.cast<Map<String, dynamic>>() ?? [];
+    final schedule = batches.isEmpty && order != null
+        ? <Map<String, dynamic>>[{'quantity': order!['aligner_quantity'], 'status': order!['status'],
+            'dispatch_reference_number': order!['dispatch_reference_number']}]
+        : batches;
+    final current = schedule.indexWhere((batch) => batch['status'] != 'dispatch_completed');
+    final expected = current < 0 ? null : schedule[current]['quantity'] as int?;
+    final entered = int.tryParse(count.text);
+    final clinic = order?['clinic'] as Map? ?? {};
+    final address = '${clinic['business_address'] ?? ''}'.trim();
+    final phone = '${clinic['contact'] ?? ''}'.trim();
+    final ready = current >= 0 && schedule[current]['status'] == 'qc_approved' &&
+        entered == expected && referenceNumber.text.trim().isNotEmpty &&
+        address.isNotEmpty && phone.isNotEmpty && '${clinic['name'] ?? ''}'.trim().isNotEmpty;
+    final phoneLayout = MediaQuery.sizeOf(context).width < 600;
+    return Scaffold(
+      appBar: AppBar(title: const BrandLogo(), backgroundColor: Colors.white),
+      body: order == null
+          ? Center(child: error == null ? const CircularProgressIndicator() :
+              TextButton(onPressed: load, child: Text('$error · Retry')))
+          : Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760),
+              child: ListView(padding: EdgeInsets.all(phoneLayout ? 12 : 24), children: [
+                Align(alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero,
+                      minimumSize: const Size(44, 44), alignment: Alignment.centerLeft),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.arrow_back), label: const Text('Back'))),
+                Text('${clinic['name'] ?? ''}', style: Theme.of(context).textTheme.headlineMedium),
+                Text('${order!['order_id']} · Batches ship in order',
+                  style: const TextStyle(color: DemoStyle.muted)),
+                const SizedBox(height: 16),
+                LayoutBuilder(builder: (context, constraints) => Wrap(spacing: 10, runSpacing: 10,
+                  children: [for (var i = 0; i < schedule.length; i++)
+                    SizedBox(width: phoneLayout ? (constraints.maxWidth - 16) / 3 :
+                        (constraints.maxWidth - 20) / 3,
+                      child: Container(padding: EdgeInsets.all(phoneLayout ? 8 : 14),
+                        decoration: BoxDecoration(
+                          color: i == current ? const Color(0xFFFFFAF0) : Colors.white,
+                          border: Border.all(color: i == current ? const Color(0xFFB77300) : DemoStyle.line,
+                            width: i == current ? 2 : 1), borderRadius: BorderRadius.circular(12)),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('Batch ${i + 1}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                          Text('${schedule[i]['quantity'] ?? '—'} aligners'),
+                          Text(schedule[i]['status'] == 'dispatch_completed' ? '✓ Dispatched' :
+                            schedule[i]['status'] == 'qc_approved' ? '✓ QC approved' : 'Upcoming',
+                            style: const TextStyle(fontSize: 11)),
+                          if (i == current) const Text('Current', style: TextStyle(fontSize: 11)),
+                          if (!phoneLayout && i > current && current >= 0)
+                            Text('Locked until batch $i is dispatched',
+                              style: const TextStyle(fontSize: 11, color: DemoStyle.muted)),
+                        ])))],)),
+                const SizedBox(height: 16),
+                if (success != null) DemoPanel(child: Padding(padding: const EdgeInsets.all(14),
+                  child: Text('✓ $success', style: const TextStyle(color: Color(0xFF17693E))))),
+                if (current < 0) ...[
+                  const SizedBox(height: 16),
+                  Text('All ${schedule.length} batches dispatched',
+                    style: Theme.of(context).textTheme.titleLarge),
+                  TextButton(onPressed: () => Navigator.of(context).maybePop(),
+                    child: const Text('Back to dispatch queue')),
+                ] else ...[
+                  const SizedBox(height: 16),
+                  DemoPanel(child: Padding(padding: EdgeInsets.all(phoneLayout ? 16 : 24),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Text('1. Check the Shipping address', style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 12),
+                      Container(padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(color: DemoStyle.bg,
+                          borderRadius: BorderRadius.circular(12)),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('${clinic['name'] ?? '—'}',
+                            style: const TextStyle(fontWeight: FontWeight.w700)),
+                          Text(address.isEmpty ? 'Business address missing' : address),
+                          if (phone.isEmpty) const Text('Clinic contact missing') else
+                            TextButton.icon(onPressed: () async {
+                              final opened = await launchUrl(Uri(scheme: 'tel', path: phone));
+                              if (!opened) {
+                                await Clipboard.setData(ClipboardData(text: phone));
+                                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Calling unavailable. Clinic contact copied.')));
+                              }
+                            }, icon: const Icon(Icons.call_outlined, size: 16),
+                              label: Text('Call $phone')),
+                        ])),
+                      const SizedBox(height: 20),
+                      Text('2. Pack batch ${current + 1}', style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 12),
+                      LayoutBuilder(builder: (context, constraints) {
+                        final countField = TextField(controller: count,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          decoration: const InputDecoration(labelText: 'Aligners packed (required)'),
+                          onChanged: (_) => setState(() {}));
+                        final referenceField = TextField(controller: referenceNumber,
+                          decoration: const InputDecoration(labelText: 'Reference no. (required)'),
+                          onChanged: (_) => setState(() {}));
+                        if (phoneLayout) {
+                          return Column(children: [countField, const SizedBox(height: 12), referenceField]);
+                        }
+                        return Row(children: [Expanded(child: countField),
+                          const SizedBox(width: 12), Expanded(child: referenceField)]);
+                      }),
+                      const SizedBox(height: 10),
+                      Text(count.text.isEmpty ? 'Expected: $expected aligners' :
+                        entered == expected ? '✓ Matches expected $expected' :
+                        'Entered ${count.text}, expected $expected',
+                        style: TextStyle(color: count.text.isEmpty ? DemoStyle.muted :
+                          entered == expected ? const Color(0xFF17693E) : DemoStyle.danger)),
+                      if (error != null) Text(error!, style: const TextStyle(color: DemoStyle.danger)),
+                      const Divider(height: 32),
+                      Text(ready ? 'Ready to dispatch' :
+                        address.isEmpty || phone.isEmpty || '${clinic['name'] ?? ''}'.trim().isEmpty
+                          ? 'Complete the clinic shipping details first' :
+                          'Enter $expected aligners and a reference no.',
+                        style: const TextStyle(color: DemoStyle.muted)),
+                      const SizedBox(height: 10),
+                      if (!phoneLayout) FilledButton(
+                        onPressed: ready && !busy ? () => complete(current + 1, expected!) : null,
+                        child: Text('Dispatch batch ${current + 1} · $expected aligners →')),
+                    ]))),
+                ],
+              ]))),
+      bottomNavigationBar: phoneLayout && order != null && current >= 0
+        ? SafeArea(child: Container(color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(width: double.infinity, height: 52,
+                child: FilledButton(onPressed: ready && !busy
+                  ? () => complete(current + 1, expected!) : null,
+                  child: Text('Dispatch batch ${current + 1} · $expected aligners →'))),
+              const SizedBox(height: 6),
+              Text(ready ? 'Ready to dispatch' : 'Enter $expected aligners and a reference no.',
+                style: const TextStyle(fontSize: 12, color: DemoStyle.muted)),
+            ]))) : null,
+    );
+  }
+}

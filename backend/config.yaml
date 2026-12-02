@@ -7,6 +7,8 @@ teams:
     labels: Planning team
   - id: production
     labels: Production team
+  - id: dispatch
+    labels: Dispatch team
 
 # Changes apply to new orders after restarting the API. Keep IDs unique and stable.
 # Extensions include the dot. min_files is required unless allow_text is true

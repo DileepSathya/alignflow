@@ -12,6 +12,7 @@ import 'main.dart' show LoginPage;
 import 'marketing_page.dart';
 import 'orders_page.dart';
 import 'qc_orders_page.dart';
+import 'dispatch_page.dart';
 import 'team_page.dart';
 
 class AppRoutePath {
@@ -52,6 +53,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
         'clinic_admin' || 'clinician' => '/clinic/dashboard',
         'planning' => '/planning/orders',
         'production' => '/production/orders',
+        'dispatch' => '/dispatch/orders',
         _ => '/scanner/orders',
       };
 
@@ -191,6 +193,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
       'clinician' => ['/clinic/dashboard', '/clinic/orders'],
       'planning' => ['/planning/orders', '/planning/qc'],
       'production' => ['/production/orders', '/production/qc'],
+      'dispatch' => ['/dispatch/orders'],
       _ => ['/scanner/orders'],
     };
     final issuePath = '${allowedPrefix}issues';
@@ -245,6 +248,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
         QcOrdersPage(api: api, user: user!, onLogout: logout),
       'planning' => CadOrdersPage(api: api, user: user!, onLogout: logout),
       'production' => LabOrdersPage(api: api, user: user!, onLogout: logout),
+      'dispatch' => DispatchPage(api: api, user: user!, onLogout: logout),
       _ => TeamPage(api: api, user: user!, onLogout: logout),
     };
     return Navigator(
@@ -258,7 +262,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
         if (orderId != null)
           MaterialPage<void>(
               key: ValueKey('order:$orderId'),
-              child: OrderDetailPage(
+              child: role == 'dispatch' ? DispatchDetailsPage(api: api, orderId: orderId) : OrderDetailPage(
                   api: api,
                   orderId: orderId,
                   role: role,
