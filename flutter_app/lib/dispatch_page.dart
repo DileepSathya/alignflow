@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,11 +11,12 @@ import 'role_shell.dart';
 
 class DispatchPage extends StatefulWidget {
   const DispatchPage({super.key, required this.api, required this.user,
-    required this.onLogout, required this.showDispatched});
+    required this.onLogout, required this.showDispatched, this.viewingDetails = false});
   final Api api;
   final Map<String, dynamic> user;
   final VoidCallback onLogout;
   final bool showDispatched;
+  final bool viewingDetails;
 
   @override
   State<DispatchPage> createState() => _DispatchPageState();
@@ -34,10 +36,13 @@ class _DispatchPageState extends State<DispatchPage> {
           ? '/api/dispatch/dispatched-orders' : '/api/dispatch/orders');
       });
 
-  Future<void> openOrder(String orderId) async {
-    await AppRouter.of(context).openOrder(orderId);
-    if (mounted) refresh();
+  @override
+  void didUpdateWidget(DispatchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.viewingDetails && !widget.viewingDetails) refresh();
   }
+
+  void openOrder(String orderId) => AppRouter.of(context).openOrder(orderId);
 
   @override
   Widget build(BuildContext context) {
@@ -45,9 +50,9 @@ class _DispatchPageState extends State<DispatchPage> {
     final username = widget.user['username']?.toString() ?? '';
     return RoleShell(
       title: widget.showDispatched ? 'Dispatched orders' : 'Dispatch Orders',
-      sidebar: Container(
+      sidebar: Material(
         color: Colors.white,
-        padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
+        child: Padding(padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: BrandLogo()),
           const SizedBox(height: 24),
@@ -88,7 +93,7 @@ class _DispatchPageState extends State<DispatchPage> {
             await widget.api.logout();
             widget.onLogout();
           }, child: const Text('Log out')),
-        ]),
+        ])),
       ),
       content: Center(child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1180),
@@ -103,7 +108,7 @@ class _DispatchPageState extends State<DispatchPage> {
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               DemoPageHeading(title: widget.showDispatched ? 'Dispatched orders' : 'Dispatch Orders',
                 subtitle: widget.showDispatched
-                  ? 'Orders with every batch dispatched.'
+                  ? 'Orders with at least one dispatched batch.'
                   : 'QC approved orders awaiting dispatch.'),
               const SizedBox(height: 20),
               Align(alignment: Alignment.centerLeft,
@@ -130,24 +135,32 @@ class _DispatchPageState extends State<DispatchPage> {
                           separatorBuilder: (_, __) => const SizedBox(height: 8),
                           itemBuilder: (_, i) {
                             final clinic = rows[i]['clinic'] as Map? ?? {};
-                            return DemoPanel(child: ListTile(
+                            return DemoPanel(child: Material(type: MaterialType.transparency, child: ListTile(
                               onTap: () => openOrder('${rows[i]['order_id']}'),
                               title: Text('${rows[i]['order_id']}',
                                 style: const TextStyle(fontWeight: FontWeight.w700)),
-                              subtitle: Text('${clinic['name'] ?? ''}  ·  ${clinic['contact'] ?? ''}'),
+                              subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text('${clinic['name'] ?? ''}  ·  ${clinic['contact'] ?? ''}'),
+                                if (widget.showDispatched) _DispatchStatus(rows[i]),
+                                if (widget.showDispatched) _DispatchProgress(rows[i]),
+                              ]),
                               trailing: OutlinedButton(
                                 onPressed: () => openOrder('${rows[i]['order_id']}'),
-                                child: const Text('View'))));
+                                child: const Text('View')))));
                           })
                       : Align(alignment: Alignment.topCenter,
                           child: SingleChildScrollView(child: DemoPanel(
                             child: Column(children: [
                               Container(color: DemoStyle.surface2,
                                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                child: const Row(children: [
+                                child: Row(children: [
                                   Expanded(flex: 2, child: _DispatchHeading('ORDER ID')),
                                   Expanded(flex: 3, child: _DispatchHeading('CLINIC NAME')),
                                   Expanded(flex: 2, child: _DispatchHeading('CONTACT')),
+                                  if (widget.showDispatched)
+                                    const Expanded(flex: 2, child: _DispatchHeading('STATUS')),
+                                  if (widget.showDispatched)
+                                    const Expanded(flex: 3, child: _DispatchHeading('DISPATCH PROGRESS')),
                                   SizedBox(width: 76, child: Align(alignment: Alignment.centerRight,
                                     child: _DispatchHeading('DETAILS'))),
                                 ])),
@@ -163,6 +176,10 @@ class _DispatchPageState extends State<DispatchPage> {
                                       style: const TextStyle(fontWeight: FontWeight.w700))),
                                     Expanded(flex: 2, child: Text('${(order['clinic'] as Map?)?['contact'] ?? ''}',
                                       style: const TextStyle(color: DemoStyle.muted))),
+                                    if (widget.showDispatched)
+                                      Expanded(flex: 2, child: _DispatchStatus(order)),
+                                    if (widget.showDispatched)
+                                      Expanded(flex: 3, child: _DispatchProgress(order)),
                                     SizedBox(width: 76, child: Align(alignment: Alignment.centerRight,
                                       child: OutlinedButton(onPressed: () => openOrder('${order['order_id']}'),
                                         style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 11)),
@@ -178,6 +195,38 @@ class _DispatchPageState extends State<DispatchPage> {
   }
 }
 
+class _DispatchStatus extends StatelessWidget {
+  const _DispatchStatus(this.order);
+  final Map<String, dynamic> order;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    "${order['dispatched_count'] ?? '—'}/${order['aligner_quantity'] ?? '—'} aligners dispatched");
+}
+
+class _DispatchProgress extends StatelessWidget {
+  const _DispatchProgress(this.order);
+  final Map<String, dynamic> order;
+
+  @override
+  Widget build(BuildContext context) {
+    final number = order['next_batch_number'];
+    final status = order['next_batch_status'];
+    final next = switch (status) {
+      'awaiting_batch_request' => 'Awaiting next batch request',
+      'qc_approved' => 'QC approved · ready for dispatch',
+      'qc_issues' => 'QC issues',
+      _ => status.toString().replaceAll('_', ' '),
+    };
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(number == null ? 'Fully dispatched' : 'Partially dispatched',
+        style: const TextStyle(fontWeight: FontWeight.w700)),
+      Text("${order['remaining_count'] ?? '—'} aligners remaining"),
+      if (number != null) Text('Batch $number · $next'),
+    ]);
+  }
+}
+
 class _DispatchHeading extends StatelessWidget {
   const _DispatchHeading(this.text);
   final String text;
@@ -189,9 +238,11 @@ class _DispatchHeading extends StatelessWidget {
 }
 
 class DispatchDetailsPage extends StatefulWidget {
-  const DispatchDetailsPage({super.key, required this.api, required this.orderId});
+  const DispatchDetailsPage({super.key, required this.api, required this.orderId,
+    this.useWebLayout = kIsWeb});
   final Api api;
   final String orderId;
+  final bool useWebLayout;
 
   @override
   State<DispatchDetailsPage> createState() => _DispatchDetailsPageState();
@@ -202,7 +253,6 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
   final referenceNumber = TextEditingController();
   Map<String, dynamic>? order;
   String? error;
-  String? success;
   bool busy = false;
   int? selectedBatch;
 
@@ -234,14 +284,10 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
       await widget.api.request('POST', '/api/dispatch/orders/${Uri.encodeComponent(widget.orderId)}/complete',
           {'batch_number': batchNumber, 'aligner_count': quantity,
            'reference_number': referenceNumber.text.trim()});
-      await load();
       if (mounted) {
-        final allDispatched = (order?['batches'] as List?)?.every(
-          (batch) => batch['status'] == 'dispatch_completed') ??
-          order?['status'] == 'dispatch_completed';
-        setState(() => success = allDispatched
-            ? 'Batch $batchNumber dispatched. Order complete.'
-            : 'Batch $batchNumber dispatched. Batch ${batchNumber + 1} is next.');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('${widget.orderId} · Batch $batchNumber dispatched.')));
+        AppRouter.of(context).go('/dispatch/dispatched-orders');
       }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
@@ -298,160 +344,185 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
     final clinic = order?['clinic'] as Map? ?? {};
     final address = '${order?['shipping_address'] ?? clinic['business_address'] ?? ''}'.trim();
     final phone = '${clinic['contact'] ?? ''}'.trim();
-    final ready = current >= 0 && schedule[current]['status'] == 'qc_approved' &&
+    final qcApproved = current >= 0 && schedule[current]['status'] == 'qc_approved';
+    final ready = qcApproved && expected != null &&
         entered == expected && referenceNumber.text.trim().isNotEmpty &&
         address.isNotEmpty && phone.isNotEmpty && '${clinic['name'] ?? ''}'.trim().isNotEmpty;
-    final phoneLayout = MediaQuery.sizeOf(context).width < 600;
+    final width = MediaQuery.sizeOf(context).width;
+    final phoneLayout = width < 600;
+    final wideWeb = widget.useWebLayout && width > 900;
+    if (order == null) {
+      return Scaffold(appBar: AppBar(title: const BrandLogo(), backgroundColor: Colors.white),
+        body: Center(child: error == null ? const CircularProgressIndicator() :
+          TextButton(onPressed: load, child: Text('$error · Retry'))));
+    }
+    final heading = <Widget>[
+      Align(alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          style: TextButton.styleFrom(padding: EdgeInsets.zero,
+            minimumSize: const Size(44, 44), alignment: Alignment.centerLeft),
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.arrow_back), label: const Text('Back'))),
+      Text('${clinic['name'] ?? ''}', style: Theme.of(context).textTheme.headlineMedium),
+      Text('${order!['order_id']} · Batches ship in order',
+        style: const TextStyle(color: DemoStyle.muted)),
+      const SizedBox(height: 16),
+    ];
+    final batchList = LayoutBuilder(builder: (context, constraints) => Wrap(spacing: 10, runSpacing: 10,
+        children: [for (var i = 0; i < schedule.length; i++)
+          SizedBox(width: wideWeb ? constraints.maxWidth : phoneLayout ? (constraints.maxWidth - 16) / 3 :
+              (constraints.maxWidth - 20) / 3,
+            child: InkWell(
+              onTap: schedule[i]['status'] == 'dispatch_completed' || i == current
+                ? () => setState(() => selectedBatch = i == current ? null : i) : null,
+              child: Container(padding: EdgeInsets.all(phoneLayout ? 8 : 14),
+              decoration: BoxDecoration(
+                color: i == viewed ? const Color(0xFFFFFAF0) : Colors.white,
+                border: Border.all(color: i == viewed ? const Color(0xFFB77300) : DemoStyle.line,
+                  width: i == viewed ? 2 : 1), borderRadius: BorderRadius.circular(12)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Batch ${i + 1}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text('${schedule[i]['quantity'] ?? '—'} aligners'),
+                Text(schedule[i]['status'] == 'dispatch_completed' ? '✓ Dispatched' :
+                  schedule[i]['status'] == 'qc_approved' ? '✓ QC approved' : 'Upcoming',
+                  style: const TextStyle(fontSize: 11)),
+                if (i == current) const Text('Current', style: TextStyle(fontSize: 11)),
+                if (!phoneLayout && i > current && current >= 0)
+                  Text('Locked until batch $i is dispatched',
+                    style: const TextStyle(fontSize: 11, color: DemoStyle.muted)),
+              ]))))],));
+    Widget panel({required Widget child}) => wideWeb ? child : DemoPanel(child: child);
+    final details = <Widget>[
+      if (readOnly) ...[
+        if (!wideWeb) const SizedBox(height: 16),
+        panel(child: Padding(padding: EdgeInsets.all(phoneLayout ? 16 : 24),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Batch ${viewed + 1} · Dispatched',
+              style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            Text('Expected aligners: ${schedule[viewed]['quantity'] ?? '—'}'),
+            Text('Packed aligners: ${schedule[viewed]['dispatched_count'] ?? '—'}'),
+            Text('Reference no.: ${schedule[viewed]['dispatch_reference_number'] ?? '—'}'),
+            Text('Dispatched by: ${schedule[viewed]['dispatched_by'] ?? '—'}'),
+            Text('Dispatched at: ${schedule[viewed]['dispatched_at'] ?? '—'}'),
+            const SizedBox(height: 16),
+            Text('Shipping details', style: Theme.of(context).textTheme.titleMedium),
+            Text('Clinic: ${(schedule[viewed]['shipping_details'] as Map?)?['clinic_name'] ?? clinic['name'] ?? '—'}'),
+            Text('Address: ${(schedule[viewed]['shipping_details'] as Map?)?['address'] ?? address}'),
+            Text('Contact: ${(schedule[viewed]['shipping_details'] as Map?)?['contact'] ?? phone}'),
+            if (schedule[viewed]['shipping_details'] == null)
+              const Text('Current recorded address shown. Original shipping address was not saved.',
+                style: TextStyle(color: DemoStyle.muted)),
+          ]))),
+        if (current >= 0) TextButton(onPressed: () => setState(() => selectedBatch = null),
+          child: Text('Return to batch ${current + 1}')),
+      ] else if (current < 0) ...[
+        const SizedBox(height: 16),
+        Text('All ${schedule.length} batches dispatched',
+          style: Theme.of(context).textTheme.titleLarge),
+        TextButton(onPressed: () => Navigator.of(context).maybePop(),
+          child: const Text('Back to dispatch queue')),
+      ] else if (!qcApproved) ...[
+        panel(child: Padding(padding: const EdgeInsets.all(16),
+          child: Text('Batch ${current + 1} is not ready for dispatch. QC approval is pending.'))),
+      ] else ...[
+        if (!wideWeb) const SizedBox(height: 16),
+        panel(child: Padding(padding: EdgeInsets.all(phoneLayout ? 16 : 24),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(child: Text('1. Check the Shipping address',
+                style: Theme.of(context).textTheme.titleMedium)),
+              if (phoneLayout) IconButton(
+                tooltip: 'Edit shipping address',
+                onPressed: editShippingAddress,
+                icon: const Icon(Icons.edit_outlined))
+              else TextButton.icon(onPressed: editShippingAddress,
+                icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
+            ]),
+            const SizedBox(height: 12),
+            Container(padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: DemoStyle.bg,
+                borderRadius: BorderRadius.circular(12)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${clinic['name'] ?? '—'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(address.isEmpty ? 'Business address missing' : address),
+                if (phone.isEmpty) const Text('Clinic contact missing') else
+                  TextButton.icon(onPressed: () async {
+                    final opened = await launchUrl(Uri(scheme: 'tel', path: phone));
+                    if (!opened) {
+                      await Clipboard.setData(ClipboardData(text: phone));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('Calling unavailable. Clinic contact copied.')));
+                      }
+                    }
+                  }, icon: const Icon(Icons.call_outlined, size: 16),
+                    label: Text('Call $phone')),
+              ])),
+            const SizedBox(height: 20),
+            Text('2. No. of Aligners packed', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            LayoutBuilder(builder: (context, constraints) {
+              final countField = TextField(controller: count,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(labelText: 'Aligners packed (required)'),
+                onChanged: (_) => setState(() {}));
+              final referenceField = TextField(controller: referenceNumber,
+                decoration: const InputDecoration(labelText: 'Reference no. (required)'),
+                onChanged: (_) => setState(() {}));
+              if (phoneLayout) {
+                return Column(children: [countField, const SizedBox(height: 12), referenceField]);
+              }
+              return Row(children: [Expanded(child: countField),
+                const SizedBox(width: 12), Expanded(child: referenceField)]);
+            }),
+            const SizedBox(height: 10),
+            Text(count.text.isEmpty ? 'Expected: $expected aligners' :
+              entered == expected ? '✓ Matches expected $expected' :
+              'Entered ${count.text}, expected $expected',
+              style: TextStyle(color: count.text.isEmpty ? DemoStyle.muted :
+                entered == expected ? const Color(0xFF17693E) : DemoStyle.danger)),
+            if (error != null) Text(error!, style: const TextStyle(color: DemoStyle.danger)),
+            const Divider(height: 32),
+            Text(ready ? 'Ready to dispatch' :
+              address.isEmpty || phone.isEmpty || '${clinic['name'] ?? ''}'.trim().isEmpty
+                ? 'Complete the clinic shipping details first' :
+                'Enter $expected aligners and a reference no.',
+              style: const TextStyle(color: DemoStyle.muted)),
+            const SizedBox(height: 10),
+            if (!phoneLayout) FilledButton(
+              onPressed: ready && !busy ? () => complete(current + 1, expected) : null,
+              child: Text('Dispatch batch ${current + 1} · $expected aligners →')),
+          ]))),
+      ],
+    ];
     return Scaffold(
       appBar: AppBar(title: const BrandLogo(), backgroundColor: Colors.white),
-      body: order == null
-          ? Center(child: error == null ? const CircularProgressIndicator() :
-              TextButton(onPressed: load, child: Text('$error · Retry')))
+      body: wideWeb
+          ? Padding(padding: const EdgeInsets.all(24),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                ...heading,
+                Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  SizedBox(width: (width * 0.24).clamp(220.0, 320.0).toDouble(),
+                    child: SingleChildScrollView(primary: false, child: batchList)),
+                  const SizedBox(width: 24),
+                  Expanded(child: DemoPanel(child: ListView(primary: false,
+                    padding: EdgeInsets.zero, children: details))),
+                ])),
+              ]))
           : Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760),
               child: ListView(padding: EdgeInsets.all(phoneLayout ? 12 : 24), children: [
-                Align(alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    style: TextButton.styleFrom(padding: EdgeInsets.zero,
-                      minimumSize: const Size(44, 44), alignment: Alignment.centerLeft),
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(Icons.arrow_back), label: const Text('Back'))),
-                Text('${clinic['name'] ?? ''}', style: Theme.of(context).textTheme.headlineMedium),
-                Text('${order!['order_id']} · Batches ship in order',
-                  style: const TextStyle(color: DemoStyle.muted)),
-                const SizedBox(height: 16),
-                LayoutBuilder(builder: (context, constraints) => Wrap(spacing: 10, runSpacing: 10,
-                  children: [for (var i = 0; i < schedule.length; i++)
-                    SizedBox(width: phoneLayout ? (constraints.maxWidth - 16) / 3 :
-                        (constraints.maxWidth - 20) / 3,
-                      child: InkWell(
-                        onTap: schedule[i]['status'] == 'dispatch_completed' || i == current
-                          ? () => setState(() => selectedBatch = i == current ? null : i) : null,
-                        child: Container(padding: EdgeInsets.all(phoneLayout ? 8 : 14),
-                        decoration: BoxDecoration(
-                          color: i == viewed ? const Color(0xFFFFFAF0) : Colors.white,
-                          border: Border.all(color: i == viewed ? const Color(0xFFB77300) : DemoStyle.line,
-                            width: i == viewed ? 2 : 1), borderRadius: BorderRadius.circular(12)),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('Batch ${i + 1}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                          Text('${schedule[i]['quantity'] ?? '—'} aligners'),
-                          Text(schedule[i]['status'] == 'dispatch_completed' ? '✓ Dispatched' :
-                            schedule[i]['status'] == 'qc_approved' ? '✓ QC approved' : 'Upcoming',
-                            style: const TextStyle(fontSize: 11)),
-                          if (i == current) const Text('Current', style: TextStyle(fontSize: 11)),
-                          if (!phoneLayout && i > current && current >= 0)
-                            Text('Locked until batch $i is dispatched',
-                              style: const TextStyle(fontSize: 11, color: DemoStyle.muted)),
-                        ]))))],)),
-                const SizedBox(height: 16),
-                if (success != null) DemoPanel(child: Padding(padding: const EdgeInsets.all(14),
-                  child: Text('✓ $success', style: const TextStyle(color: Color(0xFF17693E))))),
-                if (readOnly) ...[
-                  const SizedBox(height: 16),
-                  DemoPanel(child: Padding(padding: EdgeInsets.all(phoneLayout ? 16 : 24),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('Batch ${viewed + 1} · Dispatched',
-                        style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: 12),
-                      Text('Expected aligners: ${schedule[viewed]['quantity'] ?? '—'}'),
-                      Text('Packed aligners: ${schedule[viewed]['dispatched_count'] ?? '—'}'),
-                      Text('Reference no.: ${schedule[viewed]['dispatch_reference_number'] ?? '—'}'),
-                      Text('Dispatched by: ${schedule[viewed]['dispatched_by'] ?? '—'}'),
-                      Text('Dispatched at: ${schedule[viewed]['dispatched_at'] ?? '—'}'),
-                      const SizedBox(height: 16),
-                      Text('Shipping details', style: Theme.of(context).textTheme.titleMedium),
-                      Text('Clinic: ${(schedule[viewed]['shipping_details'] as Map?)?['clinic_name'] ?? clinic['name'] ?? '—'}'),
-                      Text('Address: ${(schedule[viewed]['shipping_details'] as Map?)?['address'] ?? address}'),
-                      Text('Contact: ${(schedule[viewed]['shipping_details'] as Map?)?['contact'] ?? phone}'),
-                      if (schedule[viewed]['shipping_details'] == null)
-                        const Text('Current recorded address shown. Original shipping address was not saved.',
-                          style: TextStyle(color: DemoStyle.muted)),
-                    ]))),
-                  if (current >= 0) TextButton(onPressed: () => setState(() => selectedBatch = null),
-                    child: Text('Return to batch ${current + 1}')),
-                ] else if (current < 0) ...[
-                  const SizedBox(height: 16),
-                  Text('All ${schedule.length} batches dispatched',
-                    style: Theme.of(context).textTheme.titleLarge),
-                  TextButton(onPressed: () => Navigator.of(context).maybePop(),
-                    child: const Text('Back to dispatch queue')),
-                ] else ...[
-                  const SizedBox(height: 16),
-                  DemoPanel(child: Padding(padding: EdgeInsets.all(phoneLayout ? 16 : 24),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Row(children: [
-                        Expanded(child: Text('1. Check the Shipping address',
-                          style: Theme.of(context).textTheme.titleMedium)),
-                        if (phoneLayout) IconButton(
-                          tooltip: 'Edit shipping address',
-                          onPressed: editShippingAddress,
-                          icon: const Icon(Icons.edit_outlined))
-                        else TextButton.icon(onPressed: editShippingAddress,
-                          icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
-                      ]),
-                      const SizedBox(height: 12),
-                      Container(padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(color: DemoStyle.bg,
-                          borderRadius: BorderRadius.circular(12)),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('${clinic['name'] ?? '—'}',
-                            style: const TextStyle(fontWeight: FontWeight.w700)),
-                          Text(address.isEmpty ? 'Business address missing' : address),
-                          if (phone.isEmpty) const Text('Clinic contact missing') else
-                            TextButton.icon(onPressed: () async {
-                              final opened = await launchUrl(Uri(scheme: 'tel', path: phone));
-                              if (!opened) {
-                                await Clipboard.setData(ClipboardData(text: phone));
-                                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Calling unavailable. Clinic contact copied.')));
-                              }
-                            }, icon: const Icon(Icons.call_outlined, size: 16),
-                              label: Text('Call $phone')),
-                        ])),
-                      const SizedBox(height: 20),
-                      Text('2. No. of Aligners packed', style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: 12),
-                      LayoutBuilder(builder: (context, constraints) {
-                        final countField = TextField(controller: count,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                          decoration: const InputDecoration(labelText: 'Aligners packed (required)'),
-                          onChanged: (_) => setState(() {}));
-                        final referenceField = TextField(controller: referenceNumber,
-                          decoration: const InputDecoration(labelText: 'Reference no. (required)'),
-                          onChanged: (_) => setState(() {}));
-                        if (phoneLayout) {
-                          return Column(children: [countField, const SizedBox(height: 12), referenceField]);
-                        }
-                        return Row(children: [Expanded(child: countField),
-                          const SizedBox(width: 12), Expanded(child: referenceField)]);
-                      }),
-                      const SizedBox(height: 10),
-                      Text(count.text.isEmpty ? 'Expected: $expected aligners' :
-                        entered == expected ? '✓ Matches expected $expected' :
-                        'Entered ${count.text}, expected $expected',
-                        style: TextStyle(color: count.text.isEmpty ? DemoStyle.muted :
-                          entered == expected ? const Color(0xFF17693E) : DemoStyle.danger)),
-                      if (error != null) Text(error!, style: const TextStyle(color: DemoStyle.danger)),
-                      const Divider(height: 32),
-                      Text(ready ? 'Ready to dispatch' :
-                        address.isEmpty || phone.isEmpty || '${clinic['name'] ?? ''}'.trim().isEmpty
-                          ? 'Complete the clinic shipping details first' :
-                          'Enter $expected aligners and a reference no.',
-                        style: const TextStyle(color: DemoStyle.muted)),
-                      const SizedBox(height: 10),
-                      if (!phoneLayout) FilledButton(
-                        onPressed: ready && !busy ? () => complete(current + 1, expected!) : null,
-                        child: Text('Dispatch batch ${current + 1} · $expected aligners →')),
-                    ]))),
-                ],
+                ...heading, batchList, const SizedBox(height: 16), ...details,
               ]))),
-      bottomNavigationBar: phoneLayout && order != null && current >= 0 && !readOnly
+      bottomNavigationBar: phoneLayout && qcApproved && !readOnly
         ? SafeArea(child: Container(color: Colors.white,
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               SizedBox(width: double.infinity, height: 52,
                 child: FilledButton(onPressed: ready && !busy
-                  ? () => complete(current + 1, expected!) : null,
+                  ? () => complete(current + 1, expected) : null,
                   child: Text('Dispatch batch ${current + 1} · $expected aligners →'))),
               const SizedBox(height: 6),
               Text(ready ? 'Ready to dispatch' : 'Enter $expected aligners and a reference no.',

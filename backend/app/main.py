@@ -1752,17 +1752,46 @@ def dispatch_orders(user=Depends(current_user)):
         {"status": "qc_approved", "batches": {"$exists": False}},
         {"status": "qc_approved", "batches": []},
     ]}).sort("created_at", DESCENDING)
-    return {"orders": [{"order_id": row["order_id"], "clinic": row.get("clinic", {})}
-                       for row in rows]}
+    orders = []
+    for row in rows:
+        batches = row.get("batches") or []
+        status = row["status"]
+        if batches:
+            status = next((batch["status"] for batch in batches
+                           if batch["status"] != "dispatch_completed"), None)
+        if status == "qc_approved":
+            orders.append({"order_id": row["order_id"], "clinic": row.get("clinic", {})})
+    return {"orders": orders}
 
 
 @app.get("/api/dispatch/dispatched-orders")
 def dispatched_orders(user=Depends(current_user)):
     if user["role"] not in {"dispatch", "admin"}:
         raise HTTPException(403, "Dispatch access is restricted")
-    rows = order_store().find({"status": "dispatch_completed"}).sort("updated_at", DESCENDING)
-    return {"orders": [{"order_id": row["order_id"], "clinic": row.get("clinic", {})}
-                       for row in rows]}
+    rows = order_store().find({"$or": [
+        {"status": "dispatch_completed"},
+        {"batches": {"$elemMatch": {"status": "dispatch_completed"}}},
+    ]}).sort("updated_at", DESCENDING)
+    orders = []
+    for row in rows:
+        batches = row.get("batches") or []
+        if batches:
+            shipped = sum(batch.get("dispatched_count", batch["quantity"])
+                          for batch in batches if batch["status"] == "dispatch_completed")
+        else:
+            shipped = row.get("dispatched_count") or row.get("aligner_quantity")
+        total = row.get("aligner_quantity")
+        if total is None:
+            total = sum(batch["quantity"] for batch in batches) if batches else shipped
+        remaining = max(0, total - shipped) if total is not None and shipped is not None else None
+        number, status = next(((i, batch["status"]) for i, batch in enumerate(batches, 1)
+                               if batch["status"] != "dispatch_completed"), (None, None))
+        if number is None and remaining and row.get("dispatch_mode") == "first_batch_only":
+            number, status = len(batches) + 1, "awaiting_batch_request"
+        orders.append({"order_id": row["order_id"], "clinic": row.get("clinic", {}),
+                       "dispatched_count": shipped, "aligner_quantity": total, "remaining_count": remaining,
+                       "next_batch_number": number, "next_batch_status": status})
+    return {"orders": orders}
 
 
 @app.get("/api/dispatch/orders/{order_id}")

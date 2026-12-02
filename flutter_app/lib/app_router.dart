@@ -251,6 +251,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
       'planning' => CadOrdersPage(api: api, user: user!, onLogout: logout),
       'production' => LabOrdersPage(api: api, user: user!, onLogout: logout),
       'dispatch' => DispatchPage(api: api, user: user!, onLogout: logout,
+          viewingDetails: orderId != null,
           showDispatched: safeSection == '/dispatch/dispatched-orders'),
       _ => TeamPage(api: api, user: user!, onLogout: logout),
     };
