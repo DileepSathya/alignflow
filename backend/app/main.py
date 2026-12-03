@@ -689,7 +689,7 @@ class OrderInput(BaseModel):
     case_id: str | None = None
     request_id: str = Field(min_length=8, max_length=100)
     patient_name: str = Field(min_length=1, max_length=160)
-    patient_mobile_number: str = Field(min_length=1, max_length=30)
+    patient_mobile_number: str | None = Field(default=None, max_length=30)
     patient_email: str | None = None
     clinic_patient_id: str | None = Field(default=None, max_length=100)
     clinician_id: int
@@ -701,7 +701,7 @@ class OrderInput(BaseModel):
 class PatientUpdate(BaseModel):
     case_id: str | None = None
     patient_name: str = Field(min_length=1, max_length=160)
-    patient_mobile_number: str = Field(max_length=30)
+    patient_mobile_number: str | None = Field(default=None, max_length=30)
     patient_email: str | None = None
     clinic_patient_id: str | None = Field(default=None, max_length=100)
     age: int | None = Field(default=None, ge=0, le=120)
@@ -1296,8 +1296,9 @@ def create_order(body: OrderInput, user=Depends(current_user), conn=Depends(conn
         raise HTTPException(status_code=400, detail="Choose an existing clinic")
     if body.clinician_id not in {person["clinician_id"] for person in clinic_people}:
         raise HTTPException(status_code=400, detail="Choose a clinician at this clinic")
-    if not body.patient_name.strip() or not body.patient_mobile_number.strip():
-        raise HTTPException(status_code=422, detail="Patient name and mobile are required")
+    if not body.patient_name.strip():
+        raise HTTPException(status_code=422, detail="Patient name is required")
+    mobile = (body.patient_mobile_number or "").strip()
     reference = (body.clinic_patient_id or "").strip() or None
     email = (body.patient_email or "").strip() or None
     with conn.cursor() as cur:
@@ -1310,7 +1311,7 @@ def create_order(body: OrderInput, user=Depends(current_user), conn=Depends(conn
             cur.execute("INSERT INTO patients (clinic_patient_id, name, mobile_number, email, "
                         "clinic_id, clinician_id) VALUES (%s, %s, %s, %s, %s, %s) "
                         "ON CONFLICT (clinic_id, clinic_patient_id) DO NOTHING RETURNING *",
-                        (reference, body.patient_name.strip(), body.patient_mobile_number.strip(),
+                        (reference, body.patient_name.strip(), mobile,
                          email, body.clinic_id, body.clinician_id))
             patient = cur.fetchone()
             if patient is None:
@@ -1318,7 +1319,7 @@ def create_order(body: OrderInput, user=Depends(current_user), conn=Depends(conn
                             (body.clinic_id, reference))
                 patient = cur.fetchone()
         if patient is None or (patient["name"].casefold() != body.patient_name.strip().casefold() or
-                               patient["mobile_number"] != body.patient_mobile_number.strip()):
+                               (mobile and patient["mobile_number"] != mobile)):
             raise HTTPException(status_code=409, detail="Clinic patient ID belongs to a different patient")
     sequence = mongo.counters.find_one_and_update(
         {"_id": "orders"}, {"$inc": {"value": 1}}, upsert=True,
@@ -2027,21 +2028,26 @@ def edit_patient(order_id: str, body: PatientUpdate, user=Depends(marketing_user
     order = get_order(order_id, user)
     reference = (body.clinic_patient_id or "").strip() or None
     email = (body.patient_email or "").strip() or None
+    mobile = None
+    if "patient_mobile_number" in body.model_fields_set:
+        mobile = (body.patient_mobile_number or "").strip()
     with conn.cursor() as cur:
         cur.execute("SELECT patient_id FROM patient_orders WHERE order_id = %s", (order_id,))
         linked = cur.fetchone()
         if linked:
             try:
                 cur.execute("UPDATE patients SET clinic_patient_id = %s, name = %s, "
-                            "mobile_number = %s, email = %s, updated_at = NOW() "
+                            "mobile_number = COALESCE(%s, mobile_number), email = %s, updated_at = NOW() "
                             "WHERE patient_id = %s",
-                            (reference, body.patient_name.strip(), body.patient_mobile_number.strip(),
+                            (reference, body.patient_name.strip(), mobile,
                              email, linked["patient_id"]))
             except psycopg.errors.UniqueViolation:
                 raise HTTPException(status_code=409, detail="Clinic patient ID already belongs to another patient")
     timestamp = now()
     shared = {"clinic_patient_id": reference, "patient_name": body.patient_name.strip(),
-              "patient_mobile_number": body.patient_mobile_number.strip(), "patient_email": email}
+              "patient_email": email}
+    if mobile is not None:
+        shared["patient_mobile_number"] = mobile
     if linked:
         order_store().update_many(
             {"patient_id": f"PAT-{linked['patient_id']:06d}", "order_id": {"$ne": order_id},

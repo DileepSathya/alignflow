@@ -35,6 +35,22 @@ class AdminOrderCreationTests(unittest.TestCase):
 
     @patch.object(main, "mongo")
     @patch.object(main, "order_store")
+    def test_optional_patient_mobile(self, store, mongo):
+        store.return_value.find_one.return_value = None
+        mongo.counters.find_one_and_update.return_value = {"value": 1}
+        clinic, patient = self.cursor.fetchone.side_effect
+        fields = self.body.model_dump(exclude={"patient_mobile_number"})
+        for reference, stored_mobile in [(None, ""), ("existing", "5551234")]:
+            for supplied in [{}, {"patient_mobile_number": None}, {"patient_mobile_number": " "}]:
+                with self.subTest(reference=reference, supplied=supplied):
+                    self.cursor.fetchone.side_effect = [
+                        clinic, dict(patient, clinic_patient_id=reference, mobile_number=stored_mobile)]
+                    body = main.OrderInput(**fields | {"clinic_patient_id": reference}, **supplied)
+                    order = main.create_order(body, self.admin, self.conn)["order"]
+                    self.assertEqual(order["patient_mobile_number"], stored_mobile)
+
+    @patch.object(main, "mongo")
+    @patch.object(main, "order_store")
     def test_case_id_round_trip(self, store, mongo):
         mongo.counters.find_one_and_update.return_value = {"value": 1}
         store.return_value.find_one.return_value = None

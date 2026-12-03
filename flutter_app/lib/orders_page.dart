@@ -500,12 +500,9 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
 
   Future<void> save({bool sendForReview = false}) async {
     if (sendForReview && scanFiles.isEmpty) return;
-    if (name.text.trim().isEmpty ||
-        mobile.text.trim().isEmpty ||
-        clinicId == null ||
-        clinicianId == null) {
+    if (name.text.trim().isEmpty || clinicId == null || clinicianId == null) {
       setState(() => error =
-          'Enter patient name and mobile, then select a clinic and doctor.');
+          'Enter patient name, then select a clinic and doctor.');
       return;
     }
     final parsedAge =
@@ -584,7 +581,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                       controller: mobile,
                       keyboardType: TextInputType.phone,
                       decoration:
-                          const InputDecoration(labelText: 'Patient mobile *')),
+                          const InputDecoration(labelText: 'Patient mobile (optional)')),
                   const SizedBox(height: 12),
                   TextField(
                       controller: email,
@@ -1674,7 +1671,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       TextField(
                           controller: mobile,
                           decoration: const InputDecoration(
-                              labelText: 'Patient mobile')),
+                              labelText: 'Patient mobile (optional)')),
                       TextField(
                           controller: email,
                           decoration: const InputDecoration(
@@ -2930,7 +2927,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                           : () => changeAssignment(null,
                                               requireReason:
                                                   widget.role == 'planning'),
-                                      child: const Text('Drop order'),
+                                      child: const Text('Unassign Me'),
                                     ),
                                   if (widget.role == 'admin' ||
                                       (data['assigned_by'] as Map?)?['id'] ==
