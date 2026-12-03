@@ -10,6 +10,7 @@ const _labTabs = <(String, String)>[
   ('', 'All orders'),
   ('manufacturing_not_started', 'Manufacturing not started'),
   ('manufacturing_in_process', 'Manufacturing in process'),
+  ('partially_manufactured', 'Partially manufactured'),
   ('qc_approval_pending', 'QC approval pending'),
   ('qc_issue_raised', 'QC issue raised'),
   ('manufacturing_completed', 'Manufacturing completed'),
@@ -303,7 +304,7 @@ class _LabOrdersPageState extends State<LabOrdersPage> {
                                                                   FontWeight
                                                                       .w700)),
                                                       subtitle: Text(
-                                                          '${(orders[i]['clinic'] as Map?)?['name'] ?? ''}  •  ${_labStatus(orders[i]['status'])}'),
+                                                          '${(orders[i]['clinic'] as Map?)?['name'] ?? ''}  •  ${_labStatus(orders[i])}  •  ${_labProgress(orders[i])}'),
                                                       trailing: const Icon(
                                                           Icons.chevron_right))))
                                           : Align(
@@ -312,7 +313,7 @@ class _LabOrdersPageState extends State<LabOrdersPage> {
                                                   child: SingleChildScrollView(
                                                       scrollDirection: Axis.horizontal,
                                                       child: SizedBox(
-                                                          width: 940,
+                                                          width: 1050,
                                                           child: DemoPanel(
                                                               child: Column(mainAxisSize: MainAxisSize.min, children: [
                                                             Container(
@@ -373,14 +374,31 @@ class _LabOrdersPageState extends State<LabOrdersPage> {
   }
 }
 
-String _labStatus(Object? status) => switch (status) {
+String _labStatus(Map<String, dynamic> order) => switch (
+    (order['production_progress'] as Map?)?['status_group']) {
+      'partially_manufactured' => 'Partially manufactured',
+      'manufacturing_not_started' => 'Manufacturing not started',
+      'manufacturing_in_process' => 'Manufacturing in process',
+      'qc_approval_pending' => 'QC approval pending',
+      'qc_issue_raised' => 'QC issue raised',
+      'manufacturing_completed' => 'Manufacturing completed',
+      _ => switch (order['status']) {
       'clinician_approved' => 'Manufacturing not started',
       'manufacturing_in_process' => 'Manufacturing in process',
       'manufactured' => 'QC approval pending',
       'issue_raised' => 'Issue Raised',
       'qc_issues' => 'QC issue raised',
       _ => 'Manufacturing completed',
+      },
     };
+
+String _labProgress(Map<String, dynamic> order) {
+  final progress = order['production_progress'] as Map?;
+  if (progress == null || progress['planned'] == null || progress['planned'] == 0) {
+    return '—';
+  }
+  return '${progress['manufactured']} / ${progress['planned']}';
+}
 
 class _LabRow extends StatelessWidget {
   final bool header;
@@ -396,7 +414,7 @@ class _LabRow extends StatelessWidget {
         .lastOrNull;
     final assignedBy =
         assignment is Map ? assignment['by']?.toString() ?? '' : '';
-    final label = _labStatus(data['status']);
+    final label = _labStatus(data);
     Widget cell(String heading, String value, int flex,
             {String? sub, bool bold = false, bool mono = false}) =>
         Expanded(
@@ -423,13 +441,14 @@ class _LabRow extends StatelessWidget {
                                   fontSize: 11, color: DemoStyle.muted)),
                       ]));
     return Row(children: [
-      cell('ASSIGNED BY', assignedBy.isEmpty ? 'Planning team' : assignedBy, 27,
+      cell('ASSIGNED BY', assignedBy.isEmpty ? 'Planning team' : assignedBy, 20,
           sub: 'Planning team', bold: true),
-      cell('ORDER ID', '${data['order_id'] ?? ''}', 25,
+      cell('ORDER ID', '${data['order_id'] ?? ''}', 20,
           sub: data['patient_name']?.toString(), mono: true),
-      cell('CLINIC', '${clinic['name'] ?? ''}', 26),
+      cell('CLINIC', '${clinic['name'] ?? ''}', 15),
+      cell('MANUFACTURED / PLANNED', header ? '' : _labProgress(data), 20),
       Expanded(
-          flex: 22,
+          flex: 25,
           child: header
               ? Align(
                   alignment: Alignment.centerRight, child: _heading('ACTION'))

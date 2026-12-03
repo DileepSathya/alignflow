@@ -2605,8 +2605,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                         const SizedBox(
                                                             height: 6),
                                                         DemoStatusPill(
-                                                            label: orderStatusLabel(
-                                                                data['status']),
+                                                            label: '${(data['batches'] as List?)?.isNotEmpty == true ? 'Batch ${data['current_batch']} · ' : ''}${orderStatusLabel(data['status'])}',
                                                             color: const {'qc_approved', 'dispatch_completed'}
                                                                     .contains(data['status'])
                                                                 ? const Color(

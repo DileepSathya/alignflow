@@ -1124,6 +1124,28 @@ def approve_documents(order_id: str, body: DocumentDecision, user=Depends(curren
         user, "Approved for Planning")
 
 
+def production_progress(order):
+    batches = order.get("batches") or []
+    planned = order.get("aligner_quantity") or sum(batch.get("quantity", 0) for batch in batches)
+    completed = {"manufactured", "qc_issues", "qc_approved", "manufacture_completed", "dispatch_completed"}
+    manufactured = (sum(batch.get("quantity", 0) for batch in batches if batch.get("status") in completed)
+                    if batches else planned if order.get("status") in completed else 0)
+    current = order.get("status")
+    if current in {"qc_issues", "issue_raised"}:
+        group = "qc_issue_raised"
+    elif current == "manufactured":
+        group = "qc_approval_pending"
+    elif current == "manufacturing_in_process":
+        group = "manufacturing_in_process"
+    elif manufactured and manufactured < planned:
+        group = "partially_manufactured"
+    elif (planned and manufactured >= planned) or (not planned and current in completed):
+        group = "manufacturing_completed"
+    else:
+        group = "manufacturing_not_started"
+    return {"manufactured": manufactured, "planned": planned, "status_group": group}
+
+
 def public_order(doc, user=None):
     result = {k: v for k, v in doc.items() if k not in {"_id", "request_id", "activity", "issue_reads"}}
     viewer = (user or {}).get("id")
@@ -1136,6 +1158,7 @@ def public_order(doc, user=None):
         result["issues"].append({**issue, "number": number, "unread": unread,
                                  "can_resolve": bool(user and can_resolve_issue(doc, issue, user))})
     result["id"] = str(doc["_id"])
+    result["production_progress"] = production_progress(doc)
     result["can_approve_revision"] = bool(user and can_approve_revision(doc, user))
     result["planner_assignment_open"] = doc.get("status") in PLANNER_ASSIGNMENT_STEPS
     if doc.get("aligner_quantity") is not None:
@@ -1507,6 +1530,7 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
         lab_groups = {
             "manufacturing_not_started": ["clinician_approved", "manufacturing_yet_to_start"],
             "manufacturing_in_process": ["manufacturing_in_process"],
+            "partially_manufactured": VISIBLE_PRODUCTION_STEPS,
             "qc_approval_pending": ["manufactured"],
             "qc_issue_raised": ["qc_issues"],
             "manufacturing_completed": ["qc_approved", "manufacture_completed", "dispatch_completed"],
@@ -1522,7 +1546,8 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
                   CLINIC_GROUPS if user["role"] in CLINIC_ROLES else {})
         if status_group not in groups:
             raise HTTPException(status_code=400, detail="Invalid status group")
-        query["status"] = {"$in": groups[status_group]}
+        if not production_view:
+            query["status"] = {"$in": groups[status_group]}
         if (qc_view or user["role"] == "planning") and status_group == "qc_issue_resolved":
             query["$expr"] = resolved_qc_expression()
         elif (qc_view or user["role"] == "planning") and status_group == "qc_approval_pending":
@@ -1584,6 +1609,13 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
         if production_view and not status_filter and not status_group:
             query.pop("status", None)
     collection = order_store()
+    if production_view and status_group:
+        matching_rows = [row for row in collection.find(query).sort("created_at", DESCENDING)
+                         if production_progress(row)["status_group"] == status_group]
+        total = len(matching_rows)
+        offset = (page - 1) * limit
+        return {"orders": [public_order(row, user) for row in matching_rows[offset:offset + limit]],
+                "total": total, "page": page}
     total = collection.count_documents(query)
     offset = (page - 1) * limit
     rows = collection.find(query).sort("created_at", DESCENDING).skip(offset).limit(limit)
@@ -1627,10 +1659,14 @@ def lab_overview(user=Depends(current_user)):
     if user["role"] not in {"production", "admin"}:
         raise HTTPException(status_code=403, detail="Production team or admin only")
     collection = order_store()
-    statuses = {row["_id"]: row["count"] for row in collection.aggregate([
-        {"$match": {"status": {"$in": VISIBLE_PRODUCTION_STEPS + ["issue_raised"]}, **issue_stage_scope(VISIBLE_PRODUCTION_STEPS)}},
-        {"$group": {"_id": "$status", "count": {"$sum": 1}}},
-    ])}
+    production_rows = list(collection.find({
+        "status": {"$in": VISIBLE_PRODUCTION_STEPS + ["issue_raised"]},
+        **issue_stage_scope(VISIBLE_PRODUCTION_STEPS),
+    }))
+    progress_counts = {}
+    for row in production_rows:
+        group = production_progress(row)["status_group"]
+        progress_counts[group] = progress_counts.get(group, 0) + 1
     clinics = [{"id": row["_id"], "name": row["name"]}
                for row in collection.aggregate([
                    {"$match": {"status": {"$in": VISIBLE_PRODUCTION_STEPS + ["issue_raised"]}, **issue_stage_scope(VISIBLE_PRODUCTION_STEPS),
@@ -1638,14 +1674,13 @@ def lab_overview(user=Depends(current_user)):
                    {"$group": {"_id": "$clinic_id", "name": {"$first": "$clinic.name"}}},
                    {"$sort": {"name": 1}},
                ])]
-    return {"all_orders": sum(statuses.values()),
-            "manufacturing_not_started": statuses.get("clinician_approved", 0) + statuses.get("manufacturing_yet_to_start", 0),
-            "manufacturing_in_process": statuses.get("manufacturing_in_process", 0),
-            "qc_approval_pending": statuses.get("manufactured", 0),
-            "qc_issue_raised": statuses.get("qc_issues", 0) + collection.count_documents({
-                "status": "issue_raised", **issue_stage_scope(["manufactured"])}),
-            "manufacturing_completed": statuses.get("qc_approved", 0) +
-                                       statuses.get("manufacture_completed", 0) + statuses.get("dispatch_completed", 0),
+    return {"all_orders": len(production_rows),
+            "manufacturing_not_started": progress_counts.get("manufacturing_not_started", 0),
+            "manufacturing_in_process": progress_counts.get("manufacturing_in_process", 0),
+            "partially_manufactured": progress_counts.get("partially_manufactured", 0),
+            "qc_approval_pending": progress_counts.get("qc_approval_pending", 0),
+            "qc_issue_raised": progress_counts.get("qc_issue_raised", 0),
+            "manufacturing_completed": progress_counts.get("manufacturing_completed", 0),
             "clinics": clinics}
 
 
