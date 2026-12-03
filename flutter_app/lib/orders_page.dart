@@ -743,6 +743,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
   Timer? requestTimer;
   int? pendingRequestNumber;
   int? pendingRequestQuantity;
+  bool get workflowReadOnly => order?['workflow_read_only'] == true;
   bool get canManufacture =>
       widget.role == 'production' || widget.role == 'admin';
   bool get canReviewQc =>
@@ -1500,7 +1501,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       contentPadding: EdgeInsets.zero,
                       title: Text(item['text'] as String),
                       subtitle: Text('${item['by']} → $recipient'),
-                      trailing: isOpen && item['can_resolve'] == true
+                      trailing: !workflowReadOnly && isOpen && item['can_resolve'] == true
                           ? PopupMenuButton<bool>(
                               enabled: !busy,
                               tooltip: 'Resolve issue',
@@ -1604,7 +1605,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                   Text('${reply['by']} · ${activityTimestamp(reply['at'])}'),
             );
           }),
-        if (issue['resolved_at'] == null) ...[
+        if (!workflowReadOnly && issue['resolved_at'] == null) ...[
           TextField(
             key: PageStorageKey('issue-reply-$id'),
             controller: draft,
@@ -1905,7 +1906,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       rebuildMobilePage?.call();
                     },
             ),
-          if (data['status'] != 'cancelled' &&
+          if (!workflowReadOnly && data['status'] != 'cancelled' &&
               (isScan || ['planning', 'admin'].contains(widget.role)))
             OutlinedButton.icon(
               onPressed: busy
@@ -1933,7 +1934,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         ],
         for (final document in documents) documentTile(data, document),
         if (documents.isEmpty && versions.isEmpty) const Text('No files yet'),
-        if (data['status'] != 'cancelled' &&
+        if (!workflowReadOnly && data['status'] != 'cancelled' &&
             versions.isNotEmpty &&
             selected == latest &&
             (isScan || ['planning', 'admin'].contains(widget.role)))
@@ -2006,7 +2007,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         (document['checklist_id'] == null || document['checklist_id'] == '') &&
         !(data['checklist'] as List? ?? []).any(
             (item) => (item['document_ids'] as List).contains(document['id']));
-    if (!canDelete) return null;
+    if (workflowReadOnly || !canDelete) return null;
     return IconButton(
       tooltip: 'Delete',
       icon: const Icon(Icons.delete_outline),
@@ -2161,7 +2162,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final openCount = (data?['issues'] as List? ?? [])
         .where((i) => i['resolved_at'] == null)
         .length;
-    final canEditAlignerQuantity = data != null &&
+    final canEditAlignerQuantity = !workflowReadOnly && data != null &&
         !busy &&
         (widget.role == 'admin' ||
             (widget.role == 'planning' &&
@@ -2196,11 +2197,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                             ? 4
                             : 5;
     final incremental = order?['dispatch_mode'] == 'first_batch_only';
-    final allocated = batches?.fold<int>(0, (sum, batch) => sum + (batch['quantity'] as int)) ?? 0;
+    final allocated = batches?.fold<int>(0, (sum, batch) => sum + ((batch['quantity'] as int?) ?? 0)) ?? 0;
     final remaining = ((order?['aligner_quantity'] as int?) ?? 0) - allocated;
     final requestNumber = incremental ? (batches?.length ?? 0) + 1 : order?['current_batch'] as int?;
     final canRequestBatch = incremental ? data != null &&
         batches != null && batches.isNotEmpty && remaining > 0 &&
+        batches.every((batch) => batch['quantity'] is int) &&
         batches.last['status'] == 'dispatch_completed' &&
         const {'marketing', 'clinician', 'clinic_admin', 'admin'}.contains(widget.role) &&
         !(order!['issues'] as List).any((issue) => issue['resolved_at'] == null) &&
@@ -2443,13 +2445,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         ListTile(
                             title: Text(item['text'] as String),
                             subtitle: Text('${item['by']} • ${item['at']}')),
-                      if (!['admin', 'clinician'].contains(widget.role))
+                      if (!workflowReadOnly && !['admin', 'clinician'].contains(widget.role))
                         TextField(
                             controller: comment,
                             maxLines: 2,
                             decoration: const InputDecoration(
                                 hintText: 'Write a comment')),
-                      if (!['admin', 'clinician'].contains(widget.role))
+                      if (!workflowReadOnly && !['admin', 'clinician'].contains(widget.role))
                         Align(
                             alignment: Alignment.centerRight,
                             child: FilledButton(
@@ -2475,7 +2477,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         const Text('No issues'),
                       for (final item in data['issues'] as List)
                         issueRow(item as Map, data, openCount),
-                      if ((savedIssueId != null && issueBatch == number) ||
+                      if (!workflowReadOnly && ((savedIssueId != null && issueBatch == number) ||
                           (savedIssueId == null &&
                               (number == null ||
                                   number == order!['current_batch'] ||
@@ -2486,7 +2488,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                 'qc_approved',
                                 'dispatch_completed',
                                 'manufacture_completed'
-                              }.contains(data['status'])))
+                              }.contains(data['status']))))
                         issueForm(),
                     ]),
                 section: 'issues'),
@@ -2856,7 +2858,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                               if (data['assigned_planner'] != null)
                                 Text(
                                     'Planner: ${data['assigned_planner']['name']}'),
-                              if (widget.role == 'planning' &&
+                              if (!workflowReadOnly && widget.role == 'planning' &&
                                   !widget.qcMode &&
                                   data['status'] == 'submitted')
                                 FilledButton(
@@ -2898,7 +2900,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                         child: Text('Assign to planner')),
                                   ),
                                 ]),
-                              if (data['assigned_planner'] != null &&
+                              if (!workflowReadOnly && data['assigned_planner'] != null &&
                                   data['planner_assignment_open'] == true &&
                                   (widget.role == 'admin' ||
                                       (widget.role == 'planning' &&
@@ -3015,7 +3017,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                             '/api/orders/${widget.orderId}/status',
                                             {'status': 'manufactured'}),
                                     child: const Text('Send to QC')),
-                              if (canReviewQc &&
+                              if (!workflowReadOnly && canReviewQc &&
                                   data['status'] == 'manufactured')
                                 FilledButton(
                                     onPressed: busy

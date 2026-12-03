@@ -70,6 +70,7 @@ class ScannerTests(unittest.TestCase):
 
     def test_plan_changes_require_planning_or_admin(self):
         self.assert_status(403, main.create_plan_version, self.doc['order_id'], user=SCANNER)
+        self.doc.update(status='submitted', scanner_approved=True)
         main.create_plan_version(self.doc['order_id'], user=PLANNER)
         upload = UploadFile(filename='plan.pdf', file=io.BytesIO(b'plan'))
         with self.assertRaises(HTTPException) as caught:
@@ -399,17 +400,29 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result['status'], 'scanner_missing')
         self.assertEqual(len(result['missing_request']['items']), sum(i['mandatory'] for i in self.doc['checklist']))
 
-    def test_planning_cannot_access_pending_or_cancelled_unapproved_order(self):
-        for status in ['scanner_review', 'scanner_missing', 'cancelled']:
+    def test_internal_teams_can_list_search_and_open_orders_across_stages(self):
+        self.store.count_documents.return_value = 1
+        cursor = self.store.find.return_value.sort.return_value.skip.return_value
+        for status in ['scanner_review', 'planning_in_progress', 'cancelled', 'dispatch_completed']:
             self.doc['status'] = status
-            self.assert_status(404, main.get_order, self.doc['order_id'], {'role': 'planning'})
-
-    def test_planning_filters_cannot_bypass_gate(self):
-        self.store.count_documents.return_value = 0
-        self.store.find.return_value.sort.return_value.skip.return_value.limit.return_value = []
-        main.list_orders(status_filter='scanner_review', user={'role': 'planning'})
-        query = self.store.count_documents.call_args.args[0]
-        self.assertIn(main.planning_visibility(), query['$and'])
+            if status == 'dispatch_completed':
+                self.doc.pop('checklist')  # Historical order.
+            cursor.limit.return_value = [self.doc]
+            for role in ['marketing', 'scanner', 'planning', 'production']:
+                user = {'role': role}
+                with self.subTest(status=status, role=role):
+                    for term in ['', self.doc['order_id']]:
+                        result = main.list_orders(q=term, user=user)
+                        query = self.store.find.call_args.args[0]
+                        self.assertEqual(set(query), {'$or'} if term else set())
+                        self.assertEqual(result['orders'][0]['status'], status)
+                    detail = main.order_detail(self.doc['order_id'], user)['order']
+                    self.assertEqual(detail['status'], status)
+                    if status == 'scanner_review' and role in {'planning', 'production'}:
+                        self.assertTrue(detail['workflow_read_only'])
+                        self.assertIsNone(detail['production_progress']['status_group'])
+                        self.assert_status(403, main.add_comment, self.doc['order_id'],
+                                           main.CommentInput(text='Comment'), user=user)
 
     def test_claim_requires_approval(self):
         self.assert_status(409, main.assign_order, self.doc['order_id'], {'role': 'planning', 'id': 20, 'name': 'Planner'})

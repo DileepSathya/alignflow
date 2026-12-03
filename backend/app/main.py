@@ -830,11 +830,6 @@ PREPARERS = {"marketing", "scanner"} | CLINIC_ROLES
 DOCUMENT_REVIEW = "planner_document_review"
 
 
-def planning_visibility():
-    return {"status": {"$nin": SCANNER_STEPS}, "$or": [
-        {"status": DOCUMENT_REVIEW}, {"checklist": {"$exists": False}}, {"scanner_approved": True}]}
-
-
 def new_checklist():
     ids = set()
     result = []
@@ -1131,7 +1126,12 @@ def production_progress(order):
     manufactured = (sum(batch.get("quantity", 0) for batch in batches if batch.get("status") in completed)
                     if batches else planned if order.get("status") in completed else 0)
     current = order.get("status")
-    if current in {"qc_issues", "issue_raised"}:
+    production_issue = current == "issue_raised" and any(
+        issue.get("resolved_at") is None and issue.get("resume_status") in VISIBLE_PRODUCTION_STEPS
+        for issue in order.get("issues", []))
+    if current not in VISIBLE_PRODUCTION_STEPS and not production_issue:
+        group = None
+    elif current in {"qc_issues", "issue_raised"}:
         group = "qc_issue_raised"
     elif current == "manufactured":
         group = "qc_approval_pending"
@@ -1159,6 +1159,8 @@ def public_order(doc, user=None):
                                  "can_resolve": bool(user and can_resolve_issue(doc, issue, user))})
     result["id"] = str(doc["_id"])
     result["production_progress"] = production_progress(doc)
+    if user:
+        result["workflow_read_only"] = not has_workflow_access(doc, user)
     result["can_approve_revision"] = bool(user and can_approve_revision(doc, user))
     result["planner_assignment_open"] = doc.get("status") in PLANNER_ASSIGNMENT_STEPS
     if doc.get("aligner_quantity") is not None:
@@ -1232,23 +1234,29 @@ def can_resolve_issue(doc, issue, user):
     return team == user["role"]
 
 
-def get_order(order_id: str, user: dict):
-    doc = order_store().find_one({"order_id": order_id})
-    if doc is None:
-        raise HTTPException(status_code=404, detail="Order not found")
-    if user["role"] in CLINIC_ROLES and any(doc.get(k) != v for k, v in clinic_order_scope(user).items()):
-        raise HTTPException(status_code=404, detail="Order not found")
+def has_workflow_access(doc, user):
     if user["role"] in {"planning", "production"} and any(
         issue.get("resolved_at") is None and (issue.get("raised_to") == user["role"]
         or issue.get("raised_by_role") == user["role"] or
         (user["role"] == "production" and issue.get("resume_status") in VISIBLE_PRODUCTION_STEPS)) for issue in doc.get("issues", [])
     ):
-        return doc
+        return True
     if user["role"] == "production" and doc["status"] not in VISIBLE_PRODUCTION_STEPS and not doc.get("batches"):
-        raise HTTPException(status_code=404, detail="Order not found")
+        return False
     if user["role"] == "planning" and doc["status"] != DOCUMENT_REVIEW and (doc["status"] in SCANNER_STEPS or
             ("checklist" in doc and not doc.get("scanner_approved"))):
+        return False
+    return True
+
+
+def get_order(order_id: str, user: dict, *, read_only=False):
+    doc = order_store().find_one({"order_id": order_id})
+    if doc is None:
         raise HTTPException(status_code=404, detail="Order not found")
+    if user["role"] in CLINIC_ROLES and any(doc.get(k) != v for k, v in clinic_order_scope(user).items()):
+        raise HTTPException(status_code=404, detail="Order not found")
+    if not read_only and not has_workflow_access(doc, user):
+        raise HTTPException(status_code=403, detail="Order is read-only for your team at this stage")
     return doc
 
 
@@ -1515,7 +1523,7 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
         if not qc_view or user["role"] not in QC_REVIEW_ROLES:
             raise HTTPException(status_code=403, detail="QC view is restricted")
         query["status"] = {"$in": QC_VISIBLE_STEPS}
-    if production_view:
+    if production_view and status_group:
         query["status"] = {"$in": VISIBLE_PRODUCTION_STEPS}
     if status_group:
         cad_groups = {
@@ -1560,10 +1568,9 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
     if status_filter:
         if status_group:
             raise HTTPException(status_code=400, detail="Choose one status filter")
-        if production_view or qc_view:
+        if qc_view:
             matching = ["qc_approved", "manufacture_completed", "dispatch_completed"] if status_filter == "qc_approved" else [status_filter]
-            visible = QC_VISIBLE_STEPS if qc_view else VISIBLE_PRODUCTION_STEPS
-            query["status"] = {"$in": matching if status_filter in visible else []}
+            query["status"] = {"$in": matching if status_filter in QC_VISIBLE_STEPS else []}
         else:
             query["status"] = {"$in": ["qc_approved", "manufacture_completed", "dispatch_completed"]} if status_filter == "qc_approved" else status_filter
     if q.strip():
@@ -1581,10 +1588,6 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
         else:
             teams = recipients.get(role, [role])
         query["issues"] = {"$elemMatch": {"resolved_at": None} if role == "admin" else {"raised_to": {"$in": teams}, "resolved_at": None}}
-    if user["role"] == "planning" and not issue_queue:
-        query["$and"] = [planning_visibility()]
-    if user["role"] == "scanner" and not issue_queue:
-        query.setdefault("checklist", {"$exists": True})
     if admin_bucket or marketer_id is not None:
         if user["role"] != "admin" or view:
             raise HTTPException(status_code=403, detail="Admin filters are restricted")
@@ -1599,7 +1602,7 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
         query["created_at"] = {"$gte": start, "$lt": end}
         query["created_by.id"] = marketer_id
         query.setdefault("$and", []).append({"status": {"$ne": "cancelled"}})
-    if (qc_view or production_view) and "status" in query:
+    if (qc_view or (production_view and status_group)) and "status" in query:
         visible = QC_VISIBLE_STEPS if qc_view else VISIBLE_PRODUCTION_STEPS
         if (not status_group and not status_filter) or status_group == "qc_issue_raised" or status_filter == "issue_raised":
             query["status"]["$in"] = list(query["status"]["$in"]) + ["issue_raised"]
@@ -1629,12 +1632,11 @@ def cad_overview(user=Depends(current_user)):
         raise HTTPException(status_code=403, detail="Planning team only")
     collection = order_store()
     statuses = {row["_id"]: row["count"] for row in collection.aggregate([
-        {"$match": planning_visibility()},
         {"$group": {"_id": "$status", "count": {"$sum": 1}}},
     ])}
     clinics = [{"id": row["_id"], "name": row["name"]}
                for row in collection.aggregate([
-                   {"$match": {"clinic_id": {"$ne": None}, **planning_visibility()}},
+                   {"$match": {"clinic_id": {"$ne": None}}},
                    {"$group": {"_id": "$clinic_id", "name": {"$first": "$clinic.name"}}},
                    {"$sort": {"name": 1}},
                ])]
@@ -1646,7 +1648,7 @@ def cad_overview(user=Depends(current_user)):
             "issue_raised": statuses.get("clinician_issues", 0) + statuses.get("issue_raised", 0),
             "approved": sum(statuses.get(key, 0) for key in
                             ("clinician_approved", "manufacturing_yet_to_start", "manufacturing_in_process", "manufactured", "qc_issues",
-                             "qc_approved", "manufacture_completed")),
+                             "qc_approved", "manufacture_completed", "dispatch_completed")),
             "cancelled": statuses.get("cancelled", 0), "clinics": clinics}
 
 
@@ -1670,12 +1672,11 @@ def lab_overview(user=Depends(current_user)):
         progress_counts[group] = progress_counts.get(group, 0) + 1
     clinics = [{"id": row["_id"], "name": row["name"]}
                for row in collection.aggregate([
-                   {"$match": {"status": {"$in": VISIBLE_PRODUCTION_STEPS + ["issue_raised"]}, **issue_stage_scope(VISIBLE_PRODUCTION_STEPS),
-                               "clinic_id": {"$ne": None}}},
+                   {"$match": {"clinic_id": {"$ne": None}}},
                    {"$group": {"_id": "$clinic_id", "name": {"$first": "$clinic.name"}}},
                    {"$sort": {"name": 1}},
                ])]
-    return {"all_orders": len(production_rows),
+    return {"all_orders": collection.count_documents({}),
             "manufacturing_not_started": progress_counts.get("manufacturing_not_started", 0),
             "manufacturing_in_process": progress_counts.get("manufacturing_in_process", 0),
             "partially_manufactured": progress_counts.get("partially_manufactured", 0),
@@ -1749,7 +1750,7 @@ def admin_overview(admin=Depends(admin_user), conn=Depends(connection), detailed
 
 @app.get("/api/orders/{order_id}")
 def order_detail(order_id: str, user=Depends(current_user)):
-    doc = get_order(order_id, user)
+    doc = get_order(order_id, user, read_only=True)
     return {"order": {**public_order(doc, user), "can_prepare_documents": can_prepare_documents(doc, user)}}
 
 
@@ -2019,7 +2020,7 @@ def order_activity(doc):
 
 @app.get("/api/orders/{order_id}/activity")
 def order_activity_detail(order_id: str, user=Depends(current_user)):
-    return {"activity": order_activity(get_order(order_id, user))}
+    return {"activity": order_activity(get_order(order_id, user, read_only=True))}
 
 
 @app.put("/api/orders/{order_id}/patient")
@@ -2145,7 +2146,7 @@ class IssueRead(BaseModel):
 
 @app.post("/api/orders/{order_id}/issues/{issue_id}/read")
 def mark_issue_read(order_id: str, issue_id: str, body: IssueRead, user=Depends(current_user)):
-    doc = get_order(order_id, user)
+    doc = get_order(order_id, user, read_only=True)
     issue = next((i for i in doc["issues"] if i["id"] == issue_id), None)
     if issue is None:
         raise HTTPException(404, "Issue not found")
@@ -2694,7 +2695,7 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
 
 @app.get("/api/orders/{order_id}/documents/{document_id}")
 def download_order_document(order_id: str, document_id: str, user=Depends(current_user)):
-    doc = get_order(order_id, user)
+    doc = get_order(order_id, user, read_only=True)
     meta = next((item for item in doc["documents"] if item["id"] == document_id), None)
     if meta is None:
         raise HTTPException(status_code=404, detail="Document not found")

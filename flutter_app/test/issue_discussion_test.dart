@@ -8,6 +8,7 @@ class _IssueApi extends Api {
   bool firstResolved = false;
   bool secondResolved = false;
   bool batches = false;
+  bool workflowReadOnly = false;
   int unread = 0;
   String? postedPath;
   Map<String, dynamic>? postedBody;
@@ -40,6 +41,7 @@ class _IssueApi extends Api {
     return {
       if (path.endsWith('/issues')) 'issue_id': 'new',
       'order': {
+        'workflow_read_only': workflowReadOnly,
         'scan_version': scanVersion,
         'scan_versions': [for (var v = 1; v <= scanVersion; v++) {'version': v}],
         'patient_name': 'Test patient', 'clinic': {}, 'history': [],
@@ -66,6 +68,22 @@ class _IssueApi extends Api {
 }
 
 void main() {
+  testWidgets('production can inspect an early order in read-only mode', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _IssueApi()..workflowReadOnly = true;
+    await tester.pumpWidget(MaterialApp(home: OrderDetailPage(
+        api: api, orderId: 'ORD-1', role: 'production', openIssues: true)));
+    await tester.pumpAndSettle();
+    expect(find.text('Issue #1 · Open'), findsOneWidget);
+    expect(find.text('Raise issue'), findsNothing);
+    await tester.tap(find.text('Scan Documents (0)'));
+    await tester.pumpAndSettle();
+    expect(find.text('No documents in V1.'), findsOneWidget);
+    expect(find.text('Create new version'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final role in ['clinician', 'production']) {
     testWidgets('$role raises an issue with the correct routing', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1000, 2400));

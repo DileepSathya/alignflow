@@ -21,7 +21,11 @@ class _Orders:
         return 1
 
     def find(self, query):
+        self.last_query = query
         return self
+
+    def __iter__(self):
+        return iter(())
 
     def sort(self, *_):
         return self

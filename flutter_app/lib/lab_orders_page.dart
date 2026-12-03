@@ -2,6 +2,7 @@ import 'branding.dart';
 import 'role_shell.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'orders_page.dart' show orderStatusLabel;
 import 'demo_style.dart';
 import 'app_router.dart';
 import 'sidebar_counts.dart';
@@ -382,14 +383,7 @@ String _labStatus(Map<String, dynamic> order) => switch (
       'qc_approval_pending' => 'QC approval pending',
       'qc_issue_raised' => 'QC issue raised',
       'manufacturing_completed' => 'Manufacturing completed',
-      _ => switch (order['status']) {
-      'clinician_approved' => 'Manufacturing not started',
-      'manufacturing_in_process' => 'Manufacturing in process',
-      'manufactured' => 'QC approval pending',
-      'issue_raised' => 'Issue Raised',
-      'qc_issues' => 'QC issue raised',
-      _ => 'Manufacturing completed',
-      },
+      _ => orderStatusLabel(order['status']),
     };
 
 String _labProgress(Map<String, dynamic> order) {

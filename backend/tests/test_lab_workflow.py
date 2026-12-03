@@ -28,10 +28,15 @@ class _Orders:
 
     def count_documents(self, query):
         self.last_query = query
-        return 0
+        return 5  # Includes an order still in scanner review.
 
     def find(self, query):
+        self.last_query = query
         return self
+
+    def __iter__(self):
+        stages = ["clinician_approved", "manufacturing_in_process", "qc_approved", "qc_approved"]
+        return ({"_id": i, "status": stage} for i, stage in enumerate(stages))
 
     def sort(self, *_):
         return self
@@ -67,7 +72,7 @@ class LabWorkflowTests(unittest.TestCase):
             overview = main.lab_overview(user={"role": "production"})
             main.list_orders(status_group="manufacturing_completed", clinic_id=3,
                              user={"role": "production"})
-        self.assertEqual(overview["all_orders"], 4)
+        self.assertEqual(overview["all_orders"], 5)
         self.assertEqual(overview["manufacturing_in_process"], 1)
         self.assertEqual(overview["manufacturing_completed"], 2)
         self.assertEqual(store.last_query["clinic_id"], 3)
