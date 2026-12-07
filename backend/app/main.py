@@ -1582,10 +1582,33 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
     scanner_missing: bool = False, issue_queue: bool = False, clinician_id: int | None = None, created_month: str = "",
                 admin_bucket: str = "",
                 marketer_id: int | None = None, period: str = "", batches_only: bool = False,
+                from_date: str = "", to_date: str = "", order_clinic_id: int | None = None,
+                order_clinician_id: int | None = None, sort_order: str = "newest",
                 user=Depends(current_user)):
     if page < 1 or not 1 <= limit <= 100:
         raise HTTPException(status_code=400, detail="Invalid page or limit")
+    if sort_order not in {"newest", "oldest"}:
+        raise HTTPException(status_code=400, detail="Invalid sort order")
+    if (from_date or to_date or order_clinic_id is not None or order_clinician_id is not None or sort_order != "newest") and user["role"] != "marketing":
+        raise HTTPException(status_code=403, detail="Marketing order filters are restricted")
     query = {}
+    if from_date or to_date:
+        try:
+            start = datetime.strptime(from_date, "%Y-%m-%d").replace(tzinfo=timezone.utc) if from_date else None
+            end = datetime.strptime(to_date, "%Y-%m-%d").replace(tzinfo=timezone.utc) if to_date else None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date")
+        if start and end and start > end:
+            raise HTTPException(status_code=400, detail="Invalid date range")
+        query["created_at"] = {}
+        if start:
+            query["created_at"]["$gte"] = start
+        if end:
+            query["created_at"]["$lt"] = end + timedelta(days=1)
+    if order_clinic_id is not None:
+        query["clinic_id"] = order_clinic_id
+    if order_clinician_id is not None:
+        query["clinician_id"] = order_clinician_id
     if user['role'] in CLINIC_ROLES:
         query.update(clinic_order_scope(user))
     if clinician_id is not None or created_month:
@@ -1714,7 +1737,12 @@ def list_orders(q: str = "", status_filter: str = "", status_group: str = "", vi
                 "total": total, "page": page}
     total = collection.count_documents(query)
     offset = (page - 1) * limit
-    rows = collection.find(query).sort("created_at", DESCENDING).skip(offset).limit(limit)
+    if user["role"] == "marketing":
+        direction = DESCENDING if sort_order == "newest" else 1
+        rows = collection.find(query).sort([("created_at", direction), ("_id", direction)])
+    else:
+        rows = collection.find(query).sort("created_at", DESCENDING)
+    rows = rows.skip(offset).limit(limit)
     return {"orders": [public_order(row, user) for row in rows], "total": total, "page": page}
 
 

@@ -98,6 +98,9 @@ class _OrdersPageState extends State<OrdersPage> {
   final search = TextEditingController();
   List<Map<String, dynamic>> orders = [];
   String filter = '';
+  DateTime? fromDate, toDate;
+  int? clinicFilter, doctorFilter;
+  bool oldestFirst = false;
   String? error;
   bool loading = true;
   int page = 1, total = 0;
@@ -128,6 +131,13 @@ class _OrdersPageState extends State<OrdersPage> {
         'limit': '25',
         if (search.text.trim().isNotEmpty) 'q': search.text.trim(),
         if (filter.isNotEmpty) 'status_filter': filter,
+        if (widget.user['role'] == 'marketing') ...{
+          if (fromDate != null) 'from_date': _dateValue(fromDate!),
+          if (toDate != null) 'to_date': _dateValue(toDate!),
+          if (clinicFilter != null) 'order_clinic_id': '$clinicFilter',
+          if (doctorFilter != null) 'order_clinician_id': '$doctorFilter',
+          'sort_order': oldestFirst ? 'oldest' : 'newest',
+        },
       }).toString();
       final result = await widget.api.request('GET', path);
       if (mounted) {
@@ -135,7 +145,12 @@ class _OrdersPageState extends State<OrdersPage> {
           orders = (result['orders'] as List).cast<Map<String, dynamic>>();
           total = result['total'] as int;
         });
-        if (search.text.trim().isEmpty && filter.isEmpty) {
+        if (search.text.trim().isEmpty &&
+            filter.isEmpty &&
+            fromDate == null &&
+            toDate == null &&
+            clinicFilter == null &&
+            doctorFilter == null) {
           widget.onTotalChanged?.call(total);
         }
       }
@@ -152,6 +167,129 @@ class _OrdersPageState extends State<OrdersPage> {
         builder: (_) =>
             CreateOrderDialog(api: widget.api, clinics: widget.clinics));
     if (saved == true) refresh(newPage: 1);
+  }
+
+  String _dateValue(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  Future<void> showMarketingFilters() async {
+    DateTime? selectedFrom = fromDate, selectedTo = toDate;
+    int? selectedClinic = clinicFilter, selectedDoctor = doctorFilter;
+    final applied = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(builder: (context, update) {
+              final clinics = widget.clinics;
+              final doctors = clinics
+                  .where((clinic) =>
+                      selectedClinic == null || clinic['id'] == selectedClinic)
+                  .expand((clinic) => (clinic['clinicians'] as List? ?? []))
+                  .whereType<Map>()
+                  .toList();
+              return AlertDialog(
+                  title: const Text('Filter orders'),
+                  content: SizedBox(
+                      width: 420,
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        ListTile(
+                            title: Text(selectedFrom == null
+                                ? 'From date'
+                                : 'From: ${_dateValue(selectedFrom!)}'),
+                            trailing: const Icon(Icons.calendar_today_outlined),
+                            onTap: () async {
+                              final date = await showDatePicker(
+                                  context: context,
+                                  initialDate: selectedFrom ?? DateTime.now(),
+                                  firstDate: DateTime(2000),
+                                  lastDate: DateTime(2100));
+                              if (date != null)
+                                update(() => selectedFrom = date);
+                            }),
+                        ListTile(
+                            title: Text(selectedTo == null
+                                ? 'To date'
+                                : 'To: ${_dateValue(selectedTo!)}'),
+                            trailing: const Icon(Icons.calendar_today_outlined),
+                            onTap: () async {
+                              final date = await showDatePicker(
+                                  context: context,
+                                  initialDate: selectedTo ?? DateTime.now(),
+                                  firstDate: DateTime(2000),
+                                  lastDate: DateTime(2100));
+                              if (date != null) update(() => selectedTo = date);
+                            }),
+                        DropdownButtonFormField<int>(
+                            key: ValueKey('clinic-$selectedClinic'),
+                            initialValue: selectedClinic,
+                            decoration:
+                                const InputDecoration(labelText: 'Clinic'),
+                            items: [
+                              const DropdownMenuItem<int>(
+                                  value: null, child: Text('All clinics')),
+                              ...clinics.map((clinic) => DropdownMenuItem<int>(
+                                  value: clinic['id'] as int,
+                                  child: Text(
+                                      '${clinic['clinic_name'] ?? clinic['name']}',
+                                      overflow: TextOverflow.ellipsis)))
+                            ],
+                            onChanged: (value) => update(() {
+                                  selectedClinic = value;
+                                  selectedDoctor = null;
+                                })),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<int>(
+                            key: ValueKey(
+                                'doctor-$selectedClinic-$selectedDoctor'),
+                            initialValue: selectedDoctor,
+                            decoration:
+                                const InputDecoration(labelText: 'Doctor'),
+                            items: [
+                              const DropdownMenuItem<int>(
+                                  value: null, child: Text('All doctors')),
+                              ...doctors.map((doctor) => DropdownMenuItem<int>(
+                                  value: doctor['clinician_id'] as int,
+                                  child: Text('${doctor['name']}',
+                                      overflow: TextOverflow.ellipsis)))
+                            ],
+                            onChanged: (value) =>
+                                update(() => selectedDoctor = value)),
+                        if (selectedFrom != null &&
+                            selectedTo != null &&
+                            selectedFrom!.isAfter(selectedTo!))
+                          const Text('From date must be before To date.',
+                              style: TextStyle(color: Colors.red)),
+                      ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () {
+                          update(() {
+                            selectedFrom = null;
+                            selectedTo = null;
+                            selectedClinic = null;
+                            selectedDoctor = null;
+                          });
+                        },
+                        child: const Text('Clear')),
+                    TextButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: const Text('Cancel')),
+                    FilledButton(
+                        onPressed: selectedFrom != null &&
+                                selectedTo != null &&
+                                selectedFrom!.isAfter(selectedTo!)
+                            ? null
+                            : () => Navigator.pop(dialogContext, true),
+                        child: const Text('Apply')),
+                  ]);
+            }));
+    if (applied == true) {
+      setState(() {
+        fromDate = selectedFrom;
+        toDate = selectedTo;
+        clinicFilter = selectedClinic;
+        doctorFilter = selectedDoctor;
+      });
+      refresh(newPage: 1);
+    }
   }
 
   Future<void> openOrder(Map<String, dynamic> order) async {
@@ -221,6 +359,41 @@ class _OrdersPageState extends State<OrdersPage> {
                 })),
       ]),
       const SizedBox(height: 16),
+      if (widget.user['role'] == 'marketing') ...[
+        Row(children: [
+          OutlinedButton.icon(
+              onPressed: showMarketingFilters,
+              icon: const Icon(Icons.filter_list),
+              label: const Text('Filter')),
+          const SizedBox(width: 10),
+          OutlinedButton.icon(
+              onPressed: () {
+                setState(() => oldestFirst = !oldestFirst);
+                refresh(newPage: 1);
+              },
+              icon: const Icon(Icons.sort),
+              label: Text(oldestFirst ? 'Oldest first' : 'Newest first')),
+          if (fromDate != null ||
+              toDate != null ||
+              clinicFilter != null ||
+              doctorFilter != null) ...[
+            const SizedBox(width: 10),
+            TextButton.icon(
+                onPressed: () {
+                  setState(() {
+                    fromDate = null;
+                    toDate = null;
+                    clinicFilter = null;
+                    doctorFilter = null;
+                  });
+                  refresh(newPage: 1);
+                },
+                icon: const Icon(Icons.clear),
+                label: const Text('Clear')),
+          ],
+        ]),
+        const SizedBox(height: 12),
+      ],
       if (error != null)
         Text(error!, style: const TextStyle(color: Colors.red)),
       Expanded(
@@ -260,17 +433,25 @@ class _OrdersPageState extends State<OrdersPage> {
                                                         clinicAdmin
                                                             ? 'DOCTOR'
                                                             : 'CLINIC NAME')),
+                                                if (widget.user['role'] ==
+                                                    'marketing')
+                                                  const Expanded(
+                                                      flex: 3,
+                                                      child: _OrderHeading(
+                                                          'DOCTOR NAME')),
                                                 Expanded(
                                                     flex: 3,
                                                     child: _OrderHeading(
                                                         'STATUS')),
-                                                SizedBox(
-                                                    width: 76,
-                                                    child: Align(
-                                                        alignment: Alignment
-                                                            .centerRight,
-                                                        child: _OrderHeading(
-                                                            'DETAILS'))),
+                                                if (widget.user['role'] !=
+                                                    'marketing')
+                                                  SizedBox(
+                                                      width: 76,
+                                                      child: Align(
+                                                          alignment: Alignment
+                                                              .centerRight,
+                                                          child: _OrderHeading(
+                                                              'DETAILS'))),
                                               ])),
                                           for (final order in orders) ...[
                                             const Divider(
@@ -320,13 +501,25 @@ class _OrdersPageState extends State<OrdersPage> {
                                                                           '${(order['clinic'] as Map)['name']}',
                                                                           style:
                                                                               const TextStyle(color: DemoStyle.muted)),
-                                                                      Text(
-                                                                          assignedClinicianName(
-                                                                              order),
-                                                                          style: const TextStyle(
-                                                                              fontSize: 11,
-                                                                              color: DemoStyle.muted)),
+                                                                      if (widget.user[
+                                                                              'role'] !=
+                                                                          'marketing')
+                                                                        Text(
+                                                                            assignedClinicianName(
+                                                                                order),
+                                                                            style:
+                                                                                const TextStyle(fontSize: 11, color: DemoStyle.muted)),
                                                                     ])),
+                                                      if (widget.user['role'] ==
+                                                          'marketing')
+                                                        Expanded(
+                                                            flex: 3,
+                                                            child: Text(
+                                                                assignedClinicianName(
+                                                                    order),
+                                                                style: const TextStyle(
+                                                                    color: DemoStyle
+                                                                        .muted))),
                                                       Expanded(
                                                           flex: 3,
                                                           child: Align(
@@ -335,22 +528,24 @@ class _OrdersPageState extends State<OrdersPage> {
                                                               child: _OrderStatus(
                                                                   status:
                                                                       '${order['status']}'))),
-                                                      SizedBox(
-                                                          width: 76,
-                                                          child: Align(
-                                                              alignment: Alignment
-                                                                  .centerRight,
-                                                              child: OutlinedButton(
-                                                                  onPressed: () =>
-                                                                      openOrder(
-                                                                          order),
-                                                                  style: OutlinedButton.styleFrom(
-                                                                      padding: const EdgeInsets
-                                                                          .symmetric(
-                                                                          horizontal:
-                                                                              11)),
-                                                                  child: const Text(
-                                                                      'View')))),
+                                                      if (widget.user['role'] !=
+                                                          'marketing')
+                                                        SizedBox(
+                                                            width: 76,
+                                                            child: Align(
+                                                                alignment: Alignment
+                                                                    .centerRight,
+                                                                child: OutlinedButton(
+                                                                    onPressed: () =>
+                                                                        openOrder(
+                                                                            order),
+                                                                    style: OutlinedButton.styleFrom(
+                                                                        padding: const EdgeInsets
+                                                                            .symmetric(
+                                                                            horizontal:
+                                                                                11)),
+                                                                    child: const Text(
+                                                                        'View')))),
                                                     ]))),
                                           ],
                                         ])
@@ -407,7 +602,11 @@ class _OrderStatus extends StatelessWidget {
   const _OrderStatus({required this.status});
   @override
   Widget build(BuildContext context) {
-    final completed = {'qc_approved', 'manufacture_completed', 'dispatch_completed'};
+    final completed = {
+      'qc_approved',
+      'manufacture_completed',
+      'dispatch_completed'
+    };
     final issues = {
       'issue_raised',
       'cancelled',
@@ -501,8 +700,8 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
   Future<void> save({bool sendForReview = false}) async {
     if (sendForReview && scanFiles.isEmpty) return;
     if (name.text.trim().isEmpty || clinicId == null || clinicianId == null) {
-      setState(() => error =
-          'Enter patient name, then select a clinic and doctor.');
+      setState(
+          () => error = 'Enter patient name, then select a clinic and doctor.');
       return;
     }
     final parsedAge =
@@ -580,8 +779,8 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                   TextField(
                       controller: mobile,
                       keyboardType: TextInputType.phone,
-                      decoration:
-                          const InputDecoration(labelText: 'Patient mobile (optional)')),
+                      decoration: const InputDecoration(
+                          labelText: 'Patient mobile (optional)')),
                   const SizedBox(height: 12),
                   TextField(
                       controller: email,
@@ -793,8 +992,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     WidgetsBinding.instance.removeObserver(this);
     requestTimer?.cancel();
     if (pendingRequestNumber != null) {
-      unawaited(widget.api.request(
-          'POST', '/api/orders/${widget.orderId}/request-batch', {
+      unawaited(widget.api
+          .request('POST', '/api/orders/${widget.orderId}/request-batch', {
         'batch_number': pendingRequestNumber,
         if (order?['dispatch_mode'] == 'first_batch_only')
           'quantity': pendingRequestQuantity
@@ -895,25 +1094,31 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     int? quantity;
     final selected = await showDialog<int>(
         context: context,
-        builder: (context) => StatefulBuilder(builder: (context, update) =>
-            AlertDialog(
-              title: Text('Request batch $number'),
-              content: Column(mainAxisSize: MainAxisSize.min, children: [
-                Text('$remaining aligners remaining'),
-                TextField(
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(labelText: 'Batch $number aligner count'),
-                    onChanged: (value) => update(() => quantity = int.tryParse(value)))
-              ]),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-                FilledButton(
-                    onPressed: quantity != null && quantity! > 0 && quantity! <= remaining
-                        ? () => Navigator.pop(context, quantity)
-                        : null,
-                    child: const Text('Request batch'))
-              ],
-            )));
+        builder: (context) => StatefulBuilder(
+            builder: (context, update) => AlertDialog(
+                  title: Text('Request batch $number'),
+                  content: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text('$remaining aligners remaining'),
+                    TextField(
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                            labelText: 'Batch $number aligner count'),
+                        onChanged: (value) =>
+                            update(() => quantity = int.tryParse(value)))
+                  ]),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel')),
+                    FilledButton(
+                        onPressed: quantity != null &&
+                                quantity! > 0 &&
+                                quantity! <= remaining
+                            ? () => Navigator.pop(context, quantity)
+                            : null,
+                        child: const Text('Request batch'))
+                  ],
+                )));
     if (selected != null && mounted) queueBatchRequest(number, selected);
   }
 
@@ -921,11 +1126,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     if (!mounted) return;
     setState(() => busy = true);
     try {
-      final result = await widget.api.request(
-          'POST',
-          '/api/orders/${widget.orderId}/request-batch',
-          {'batch_number': number,
-           if (order?['dispatch_mode'] == 'first_batch_only') 'quantity': quantity});
+      final result = await widget.api
+          .request('POST', '/api/orders/${widget.orderId}/request-batch', {
+        'batch_number': number,
+        if (order?['dispatch_mode'] == 'first_batch_only') 'quantity': quantity
+      });
       if (!mounted) return;
       setState(() {
         order = result['order'] as Map<String, dynamic>;
@@ -1099,9 +1304,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     quantities.length == n &&
                     quantities.every((value) => value != null && value > 0) &&
                     allocated == total;
-                final firstQuantity = quantities.isEmpty ? null : quantities.first;
+                final firstQuantity =
+                    quantities.isEmpty ? null : quantities.first;
                 final validFirst = firstQuantity != null &&
-                    firstQuantity > 0 && firstQuantity <= total;
+                    firstQuantity > 0 &&
+                    firstQuantity <= total;
                 return AlertDialog(
                     title: const Text('Approve dispatch plan'),
                     content: SizedBox(
@@ -1160,7 +1367,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                     labelText: 'Batch 1 aligner count'),
                                 onChanged: (value) => update(() {
                                       count = 1;
-                                      quantities..clear()..add(int.tryParse(value));
+                                      quantities
+                                        ..clear()
+                                        ..add(int.tryParse(value));
                                     }))
                         ])),
                     actions: [
@@ -1184,9 +1393,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     await action('POST', '/api/orders/${widget.orderId}/status', {
       'status': 'clinician_approved',
       if (batchNumber == null) 'dispatch_mode': mode,
-      if (mode == 'batches' || mode == 'first_batch_only' || order?['pending_aligner_quantity'] != null)
+      if (mode == 'batches' ||
+          mode == 'first_batch_only' ||
+          order?['pending_aligner_quantity'] != null)
         'batch_count': count,
-      if (mode == 'batches' || mode == 'first_batch_only' || order?['pending_aligner_quantity'] != null)
+      if (mode == 'batches' ||
+          mode == 'first_batch_only' ||
+          order?['pending_aligner_quantity'] != null)
         'batch_quantities': quantities
     });
   }
@@ -1501,7 +1714,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       contentPadding: EdgeInsets.zero,
                       title: Text(item['text'] as String),
                       subtitle: Text('${item['by']} → $recipient'),
-                      trailing: !workflowReadOnly && isOpen && item['can_resolve'] == true
+                      trailing: !workflowReadOnly &&
+                              isOpen &&
+                              item['can_resolve'] == true
                           ? PopupMenuButton<bool>(
                               enabled: !busy,
                               tooltip: 'Resolve issue',
@@ -1906,7 +2121,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       rebuildMobilePage?.call();
                     },
             ),
-          if (!workflowReadOnly && data['status'] != 'cancelled' &&
+          if (!workflowReadOnly &&
+              data['status'] != 'cancelled' &&
               (isScan || ['planning', 'admin'].contains(widget.role)))
             OutlinedButton.icon(
               onPressed: busy
@@ -1934,7 +2150,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         ],
         for (final document in documents) documentTile(data, document),
         if (documents.isEmpty && versions.isEmpty) const Text('No files yet'),
-        if (!workflowReadOnly && data['status'] != 'cancelled' &&
+        if (!workflowReadOnly &&
+            data['status'] != 'cancelled' &&
             versions.isNotEmpty &&
             selected == latest &&
             (isScan || ['planning', 'admin'].contains(widget.role)))
@@ -1958,7 +2175,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         children: [
           Text(heading),
           const Divider(),
-          if (error != null) Text(error!, style: const TextStyle(color: Colors.red)),
+          if (error != null)
+            Text(error!, style: const TextStyle(color: Colors.red)),
           content,
         ],
       );
@@ -2162,7 +2380,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final openCount = (data?['issues'] as List? ?? [])
         .where((i) => i['resolved_at'] == null)
         .length;
-    final canEditAlignerQuantity = !workflowReadOnly && data != null &&
+    final canEditAlignerQuantity = !workflowReadOnly &&
+        data != null &&
         !busy &&
         (widget.role == 'admin' ||
             (widget.role == 'planning' &&
@@ -2179,51 +2398,62 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         ? 6
         : data?['status'] == 'qc_approved'
             ? 5
-        : const {'awaiting_batch_request', 'upcoming'}
-                .contains(data?['status']) &&
-            number != null
-        ? 3
-        : stageIndex < 0
-            ? 0
-            : stageIndex < 4
-                ? 0
-                : stageIndex < 6
-                    ? 1
-                    : stageIndex < 9
-                        ? 2
-                        : stageIndex < 12
-                            ? 3
-                        : stageIndex < 15
-                            ? 4
-                            : 5;
+            : const {'awaiting_batch_request', 'upcoming'}
+                        .contains(data?['status']) &&
+                    number != null
+                ? 3
+                : stageIndex < 0
+                    ? 0
+                    : stageIndex < 4
+                        ? 0
+                        : stageIndex < 6
+                            ? 1
+                            : stageIndex < 9
+                                ? 2
+                                : stageIndex < 12
+                                    ? 3
+                                    : stageIndex < 15
+                                        ? 4
+                                        : 5;
     final incremental = order?['dispatch_mode'] == 'first_batch_only';
-    final allocated = batches?.fold<int>(0, (sum, batch) => sum + ((batch['quantity'] as int?) ?? 0)) ?? 0;
+    final allocated = batches?.fold<int>(
+            0, (sum, batch) => sum + ((batch['quantity'] as int?) ?? 0)) ??
+        0;
     final remaining = ((order?['aligner_quantity'] as int?) ?? 0) - allocated;
-    final requestNumber = incremental ? (batches?.length ?? 0) + 1 : order?['current_batch'] as int?;
-    final canRequestBatch = incremental ? data != null &&
-        batches != null && batches.isNotEmpty && remaining > 0 &&
-        batches.every((batch) => batch['quantity'] is int) &&
-        batches.last['status'] == 'dispatch_completed' &&
-        const {'marketing', 'clinician', 'clinic_admin', 'admin'}.contains(widget.role) &&
-        !(order!['issues'] as List).any((issue) => issue['resolved_at'] == null) &&
-        (selectedAlignerVersion == null || selectedAlignerVersion == order!['aligner_version'])
+    final requestNumber = incremental
+        ? (batches?.length ?? 0) + 1
+        : order?['current_batch'] as int?;
+    final canRequestBatch = incremental
+        ? data != null &&
+            batches != null &&
+            batches.isNotEmpty &&
+            remaining > 0 &&
+            batches.every((batch) => batch['quantity'] is int) &&
+            batches.last['status'] == 'dispatch_completed' &&
+            const {'marketing', 'clinician', 'clinic_admin', 'admin'}
+                .contains(widget.role) &&
+            !(order!['issues'] as List)
+                .any((issue) => issue['resolved_at'] == null) &&
+            (selectedAlignerVersion == null ||
+                selectedAlignerVersion == order!['aligner_version'])
         : data != null &&
-        batches != null &&
-        requestNumber != null &&
-        requestNumber > 1 &&
-        requestNumber <= batches.length &&
-        const {'marketing', 'clinician', 'clinic_admin', 'admin'}
-            .contains(widget.role) &&
-        const {'awaiting_batch_request', 'upcoming'}
-            .contains(batches[requestNumber - 1]['status']) &&
-        const {'qc_approved', 'dispatch_completed'}
-            .contains(batches[requestNumber - 2]['status']) &&
-        !(order!['issues'] as List)
-            .any((issue) => issue['resolved_at'] == null) &&
-        (selectedAlignerVersion == null ||
-            selectedAlignerVersion == order!['aligner_version']);
+            batches != null &&
+            requestNumber != null &&
+            requestNumber > 1 &&
+            requestNumber <= batches.length &&
+            const {'marketing', 'clinician', 'clinic_admin', 'admin'}
+                .contains(widget.role) &&
+            const {'awaiting_batch_request', 'upcoming'}
+                .contains(batches[requestNumber - 1]['status']) &&
+            const {'qc_approved', 'dispatch_completed'}
+                .contains(batches[requestNumber - 2]['status']) &&
+            !(order!['issues'] as List)
+                .any((issue) => issue['resolved_at'] == null) &&
+            (selectedAlignerVersion == null ||
+                selectedAlignerVersion == order!['aligner_version']);
     final requestQuantity = canRequestBatch && !incremental
-        ? batches[requestNumber! - 1]['quantity'] : null;
+        ? batches[requestNumber! - 1]['quantity']
+        : null;
     final requestLabel = incremental
         ? 'Request batch $requestNumber · $remaining remaining'
         : 'Request batch $requestNumber · $requestQuantity ${requestQuantity == 1 ? 'aligner' : 'aligners'}';
@@ -2313,7 +2543,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                     batches[i]['status'] == 'dispatch_completed'
                                         ? Icons.check_circle
                                         : Icons.schedule,
-                                    color: batches[i]['status'] == 'dispatch_completed'
+                                    color: batches[i]['status'] ==
+                                            'dispatch_completed'
                                         ? DemoStyle.accent
                                         : const Color(0xFFB77300)),
                                 title: Text(
@@ -2333,7 +2564,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                 batches[i]['quantity'] as int),
                                         child: const Text('Request batch'))
                                     : Icon(
-                                        batches[i]['status'] == 'dispatch_completed'
+                                        batches[i]['status'] ==
+                                                'dispatch_completed'
                                             ? Icons.check
                                             : Icons.chevron_right,
                                         size: 18),
@@ -2445,13 +2677,15 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         ListTile(
                             title: Text(item['text'] as String),
                             subtitle: Text('${item['by']} • ${item['at']}')),
-                      if (!workflowReadOnly && !['admin', 'clinician'].contains(widget.role))
+                      if (!workflowReadOnly &&
+                          !['admin', 'clinician'].contains(widget.role))
                         TextField(
                             controller: comment,
                             maxLines: 2,
                             decoration: const InputDecoration(
                                 hintText: 'Write a comment')),
-                      if (!workflowReadOnly && !['admin', 'clinician'].contains(widget.role))
+                      if (!workflowReadOnly &&
+                          !['admin', 'clinician'].contains(widget.role))
                         Align(
                             alignment: Alignment.centerRight,
                             child: FilledButton(
@@ -2477,18 +2711,19 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         const Text('No issues'),
                       for (final item in data['issues'] as List)
                         issueRow(item as Map, data, openCount),
-                      if (!workflowReadOnly && ((savedIssueId != null && issueBatch == number) ||
-                          (savedIssueId == null &&
-                              (number == null ||
-                                  number == order!['current_batch'] ||
-                                  order!['independent_batches'] == true) &&
-                              !const {
-                                'cancelled',
-                                'upcoming',
-                                'qc_approved',
-                                'dispatch_completed',
-                                'manufacture_completed'
-                              }.contains(data['status']))))
+                      if (!workflowReadOnly &&
+                          ((savedIssueId != null && issueBatch == number) ||
+                              (savedIssueId == null &&
+                                  (number == null ||
+                                      number == order!['current_batch'] ||
+                                      order!['independent_batches'] == true) &&
+                                  !const {
+                                    'cancelled',
+                                    'upcoming',
+                                    'qc_approved',
+                                    'dispatch_completed',
+                                    'manufacture_completed'
+                                  }.contains(data['status']))))
                         issueForm(),
                     ]),
                 section: 'issues'),
@@ -2604,9 +2839,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                         const SizedBox(
                                                             height: 6),
                                                         DemoStatusPill(
-                                                            label: '${(data['batches'] as List?)?.isNotEmpty == true ? 'Batch ${data['current_batch']} · ' : ''}${orderStatusLabel(data['status'])}',
-                                                            color: const {'qc_approved', 'dispatch_completed'}
-                                                                    .contains(data['status'])
+                                                            label:
+                                                                '${(data['batches'] as List?)?.isNotEmpty == true ? 'Batch ${data['current_batch']} · ' : ''}${orderStatusLabel(data['status'])}',
+                                                            color: const {
+                                                              'qc_approved',
+                                                              'dispatch_completed'
+                                                            }.contains(data[
+                                                                    'status'])
                                                                 ? const Color(
                                                                     0xFF17693E)
                                                                 : data['status'] ==
@@ -2615,8 +2854,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                                         .danger
                                                                     : const Color(
                                                                         0xFF855000),
-                                                            background: const {'qc_approved', 'dispatch_completed'}
-                                                                    .contains(data['status'])
+                                                            background: const {
+                                                              'qc_approved',
+                                                              'dispatch_completed'
+                                                            }.contains(data[
+                                                                    'status'])
                                                                 ? const Color(
                                                                     0xFFE4F4EB)
                                                                 : data['status'] ==
@@ -2709,13 +2951,19 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                           FontWeight.w700)),
                                             const SizedBox(height: 12),
                                             Row(children: [
-                                                for (var i = 0; i < phaseNames.length; i++)
+                                              for (var i = 0;
+                                                  i < phaseNames.length;
+                                                  i++)
                                                 Expanded(
                                                     child: Container(
                                                         height: 6,
                                                         margin: EdgeInsets.only(
-                                                            right:
-                                                            i == phaseNames.length - 1 ? 0 : 4),
+                                                            right: i ==
+                                                                    phaseNames
+                                                                            .length -
+                                                                        1
+                                                                ? 0
+                                                                : 4),
                                                         decoration:
                                                             BoxDecoration(
                                                                 borderRadius:
@@ -2798,10 +3046,10 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                                             ? Icons.check_circle
                                                                             : Icons.circle_outlined))
                                                                 ]))),
-                                                child: Text(
-                                                    showAllSteps && !compact
-                                                        ? 'Hide steps'
-                                                        : 'Show all ${_progressSteps.length} steps')),
+                                                child: Text(showAllSteps &&
+                                                        !compact
+                                                    ? 'Hide steps'
+                                                    : 'Show all ${_progressSteps.length} steps')),
                                             if (!compact && showAllSteps)
                                               for (final step in _progressSteps)
                                                 ListTile(
@@ -2858,7 +3106,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                               if (data['assigned_planner'] != null)
                                 Text(
                                     'Planner: ${data['assigned_planner']['name']}'),
-                              if (!workflowReadOnly && widget.role == 'planning' &&
+                              if (!workflowReadOnly &&
+                                  widget.role == 'planning' &&
                                   !widget.qcMode &&
                                   data['status'] == 'submitted')
                                 FilledButton(
@@ -2900,7 +3149,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                         child: Text('Assign to planner')),
                                   ),
                                 ]),
-                              if (!workflowReadOnly && data['assigned_planner'] != null &&
+                              if (!workflowReadOnly &&
+                                  data['assigned_planner'] != null &&
                                   data['planner_assignment_open'] == true &&
                                   (widget.role == 'admin' ||
                                       (widget.role == 'planning' &&
@@ -3017,7 +3267,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                             '/api/orders/${widget.orderId}/status',
                                             {'status': 'manufactured'}),
                                     child: const Text('Send to QC')),
-                              if (!workflowReadOnly && canReviewQc &&
+                              if (!workflowReadOnly &&
+                                  canReviewQc &&
                                   data['status'] == 'manufactured')
                                 FilledButton(
                                     onPressed: busy
