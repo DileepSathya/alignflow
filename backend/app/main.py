@@ -2975,7 +2975,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
         if item is None or Path(file.filename or "").suffix.lower() not in item["extensions"]:
             raise HTTPException(status_code=400, detail="File type does not match the checklist item")
     if category in {"xray", "photograph"} and (
-            not can_prepare_documents(doc, user) or doc["status"] not in SCANNER_STEPS):
+            doc["status"] not in SCANNER_STEPS or
+            (user["role"] != "admin" and not can_prepare_documents(doc, user))):
         raise HTTPException(status_code=403, detail="Uploads require an editable case and a document preparer")
     is_scan = bool(checklist_id or category == "scan")
     if is_scan and doc["status"] not in SCANNER_STEPS + [

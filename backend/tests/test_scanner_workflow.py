@@ -77,6 +77,23 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(approved['assigned_planner']['id'], ADMIN['id'])
         self.assertEqual(approved['status'], 'planning_in_progress')
 
+    def test_admin_uploads_xray_and_photograph_before_review(self):
+        self.store.update_one.side_effect = lambda guard, change: SimpleNamespace(
+            matched_count=1 if self.update(guard, change) else 0)
+        with tempfile.TemporaryDirectory() as directory, patch.object(main.settings, 'data_dir', Path(directory)):
+            for category, filename in [('xray', 'opg.pdf'), ('photograph', 'front.jpg')]:
+                upload = UploadFile(filename=filename, file=io.BytesIO(b'image'),
+                                    headers=Headers({'content-type': 'application/octet-stream'}))
+                order = asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                                    user=ADMIN, category=category))['order']
+                document = order['documents'][-1]
+                self.assertEqual((document['category'], document['name']), (category, filename))
+            self.doc['status'] = main.DOCUMENT_REVIEW
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                            user=ADMIN, category='photograph'))
+            self.assertEqual(caught.exception.status_code, 403)
+
     def test_review_requires_every_upload_category(self):
         self.doc['documents'] = [{'id': 'scan', 'category': 'scan'}]
         self.assert_status(409, main.submit_documents, self.doc['order_id'], user=ADMIN)

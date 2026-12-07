@@ -11,6 +11,7 @@ backend/*
 !backend/app/
 backend/app/*
 !backend/app/*.py
+!backend/app/schema.sql
 !backend/config.yaml
 !backend/requirements.txt
 !database/
