@@ -1,6 +1,7 @@
 import 'batch_counts_dialog.dart';
 import 'batch_allocation.dart';
 import 'plan_counts.dart';
+import 'plan_notes.dart';
 import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
@@ -2242,6 +2243,28 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     },
               icon: const Icon(Icons.add),
               label: const Text('Create new version'),
+            ),
+          if (category == 'plan' && !clinicUser)
+            OutlinedButton.icon(
+              icon: const Icon(Icons.edit_note),
+              label: const Text('Prefilled Notes'),
+              onPressed: () {
+                final doctor = assignedClinicianName(data);
+                showDialog<void>(
+                  context: context,
+                  builder: (_) => PlanNotesDialog(
+                    version: selectedVersion['version'] as int?,
+                    initialText: treatmentPlanNote(
+                      patient: data['patient_name'] as String? ?? '',
+                      doctor: doctor == '—' ? '' : doctor,
+                      clinic: (data['clinic'] as Map?)?['name'] as String? ?? '',
+                      quantities: selected == draftPlanVersion && planDraft != null
+                          ? planDraft
+                          : selectedVersion['quantities'] as Map?,
+                    ),
+                  ),
+                );
+              },
             ),
           if (category == 'plan' && versions.isNotEmpty)
             PlanCounts(
