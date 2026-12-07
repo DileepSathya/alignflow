@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse
 from gridfs import GridFS
 from urllib.parse import quote
 import yaml
+from app.dispatch_storage import save_dispatches
 from app.order_storage import save_upload, storage_path
 
 
@@ -149,6 +150,10 @@ def migrate_clinic_attribution():
                         "CHECK (role IN ('admin', 'marketing', 'scanner', 'planning', 'production', 'dispatch', 'clinic_admin', 'clinician'))")
 
 
+    with psycopg.connect(settings.database_url) as conn:
+        conn.execute(Path(__file__).with_name('schema.sql').read_text())
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 200000)
@@ -173,12 +178,14 @@ class LoginInput(BaseModel):
 
 class ClinicSignup(BaseModel):
     clinic_name: str = Field(min_length=1)
-    contact_number: str = Field(min_length=1)
-    email: str = Field(min_length=3)
+    contact_number: str | None = None
+    email: str | None = None
     business_address: str = Field(min_length=1)
+    state: str | None = None
+    city: str | None = None
     clinician_name: str = Field(min_length=1)
-    clinician_mobile: str = Field(min_length=1)
-    clinician_email: str = Field(min_length=3)
+    clinician_mobile: str | None = None
+    clinician_email: str | None = None
     clinical_role: str = Field(min_length=1)
     username: str = Field(pattern=r'^[A-Za-z0-9._-]{2,30}$')
     password: str = Field(min_length=8)
@@ -215,11 +222,11 @@ class ClinicianInput(BaseModel):
     password: str | None = Field(default=None, min_length=8, repr=False)
     clinician_id: int | None = None
     name: str = Field(min_length=1)
-    mobile_number: str = Field(min_length=1)
+    mobile_number: str | None = None
     email: str | None = None
     clinical_role: str = 'doctor'
 
-    @field_validator("name", "mobile_number")
+    @field_validator("name")
     @classmethod
     def required_text(cls, value: str) -> str:
         value = value.strip()
@@ -238,14 +245,16 @@ class ClinicianInput(BaseModel):
 
 class ClinicInput(BaseModel):
     clinic_name: str = Field(min_length=1)
-    contact_number: str = Field(min_length=1)
+    contact_number: str | None = None
     email: str | None = None
     business_address: str = Field(min_length=1)
+    state: str | None = None
+    city: str | None = None
     clinicians: list[ClinicianInput] | None = None
     admin_username: str | None = None
     admin_password: str | None = None
 
-    @field_validator("clinic_name", "contact_number", "business_address")
+    @field_validator("clinic_name", "business_address")
     @classmethod
     def required_text(cls, value: str) -> str:
         value = value.strip()
@@ -325,31 +334,33 @@ def clinic_manager(user=Depends(current_user)) -> dict:
 
 @app.post('/api/clinic-signup', status_code=201)
 def clinic_signup(body: ClinicSignup, conn=Depends(connection)):
-    if '@' not in body.email or '@' not in body.clinician_email:
+    if any(value and ('@' not in value or '.' not in value.split('@')[-1]) for value in (body.email, body.clinician_email)):
         raise HTTPException(status_code=400, detail='Valid email addresses are required')
     with conn.cursor() as cur:
         cur.execute('SELECT 1 FROM users WHERE lower(username)=lower(%s)', (body.username.strip(),))
         if cur.fetchone():
             raise HTTPException(status_code=409, detail='Username already exists')
-        cur.execute("INSERT INTO clinics (clinic_name,contact_number,email,business_address,signup_source,approval_status) VALUES (%s,%s,%s,%s,'self','pending') RETURNING id", (body.clinic_name.strip(), body.contact_number.strip(), body.email.strip(), body.business_address.strip()))
+        cur.execute("INSERT INTO clinics (clinic_name,contact_number,email,business_address,signup_source,approval_status) VALUES (%s,%s,%s,%s,'self','pending') RETURNING id", (body.clinic_name.strip(), (body.contact_number or "").strip() or None, (body.email or "").strip() or None, body.business_address.strip()))
         clinic_id = cur.fetchone()['id']
+        cur.execute("UPDATE clinics SET state=%s, city=%s WHERE id=%s", (body.state, body.city, clinic_id))
         cur.execute("INSERT INTO users (username,password,name,role,clinic_id) VALUES (%s,%s,%s,'clinic_admin',%s) RETURNING id", (body.username.strip(), hash_password(body.password), body.clinician_name.strip(), clinic_id))
         account_id = cur.fetchone()['id']
-        cur.execute('INSERT INTO clinicians (name,mobile_number,email,clinic_id,clinical_role,added_by,account_id) VALUES (%s,%s,%s,%s,%s,%s,%s)', (body.clinician_name.strip(), body.clinician_mobile.strip(), body.clinician_email.strip(), clinic_id, body.clinical_role.strip(), account_id, account_id))
+        cur.execute('INSERT INTO clinicians (name,mobile_number,email,clinic_id,clinical_role,added_by,account_id) VALUES (%s,%s,%s,%s,%s,%s,%s)', (body.clinician_name.strip(), (body.clinician_mobile or "").strip() or None, (body.clinician_email or "").strip() or None, clinic_id, body.clinical_role.strip(), account_id, account_id))
+        cur.execute('UPDATE clinics SET admin_id=(SELECT clinician_id FROM clinicians WHERE account_id=%s) WHERE id=%s', (account_id, clinic_id))
     return {'clinic_id': clinic_id, 'status': 'pending'}
 
 
 @app.get('/api/admin/clinic-approvals')
 def clinic_approvals(admin=Depends(admin_user), conn=Depends(connection)):
     with conn.cursor() as cur:
-        cur.execute("SELECT c.*, u.name AS admin_name, u.username AS admin_username FROM clinics c JOIN users u ON u.clinic_id=c.id AND u.role='clinic_admin' WHERE c.signup_source='self' ORDER BY c.created_at DESC")
+        cur.execute("SELECT c.*, u.name AS admin_name, u.username AS admin_username FROM clinics c JOIN clinicians p ON p.clinician_id=c.admin_id JOIN users u ON u.id=p.account_id WHERE c.signup_source='self' ORDER BY c.created_at DESC")
         return {'clinics': cur.fetchall()}
 
 
 @app.get('/api/admin/clinics/{clinic_id}')
 def admin_clinic_details(clinic_id: int, admin=Depends(admin_user), conn=Depends(connection)):
     with conn.cursor() as cur:
-        cur.execute("SELECT id, clinic_name, contact_number, email, business_address, signup_source, approval_status FROM clinics WHERE id=%s", (clinic_id,))
+        cur.execute("SELECT id, clinic_name, contact_number, email, business_address, state, city, admin_id, signup_source, approval_status FROM clinics WHERE id=%s", (clinic_id,))
         clinic = cur.fetchone()
         if not clinic:
             raise HTTPException(status_code=404, detail='Clinic not found')
@@ -510,16 +521,44 @@ class PasswordReset(BaseModel):
     password: str = Field(min_length=8)
 
 
+class ClinicAdminAssignment(BaseModel):
+    clinician_id: int = Field(gt=0)
+
+
+@app.put('/api/clinics/{clinic_id}/admin')
+def assign_clinic_admin(clinic_id: int, body: ClinicAdminAssignment,
+                        user=Depends(clinic_manager), conn=Depends(connection)):
+    with conn.cursor() as cur:
+        cur.execute('SELECT admin_id FROM clinics WHERE id=%s FOR UPDATE', (clinic_id,))
+        clinic = cur.fetchone()
+        if not clinic:
+            raise HTTPException(404, 'Clinic not found')
+        cur.execute('SELECT p.account_id FROM clinicians p JOIN users u ON u.id=p.account_id '
+                    'WHERE p.clinician_id=%s AND p.clinic_id=%s AND u.clinic_id=%s FOR UPDATE OF p,u',
+                    (body.clinician_id, clinic_id, clinic_id))
+        doctor = cur.fetchone()
+        if not doctor:
+            raise HTTPException(422, 'Select a doctor in this clinic with an active login')
+        cur.execute("UPDATE users SET role='clinician' WHERE clinic_id=%s AND role='clinic_admin'",
+                    (clinic_id,))
+        cur.execute("UPDATE users SET role='clinic_admin' WHERE id=%s", (doctor['account_id'],))
+        cur.execute('UPDATE clinics SET admin_id=%s,updated_at=NOW() WHERE id=%s',
+                    (body.clinician_id, clinic_id))
+        cur.execute('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE clinic_id=%s)',
+                    (clinic_id,))
+    return {'admin_id': body.clinician_id}
+
+
 @app.post('/api/clinics/{clinic_id}/admin-password')
 def reset_clinic_password(clinic_id: int, body: PasswordReset, user=Depends(marketing_user), conn=Depends(connection)):
     with conn.cursor() as cur:
         cur.execute("SELECT id FROM clinics WHERE id=%s AND created_by=%s AND signup_source='marketing'", (clinic_id, user['id']))
         if not cur.fetchone():
             raise HTTPException(status_code=403, detail='Only the creating marketer can manage this password')
-        cur.execute("UPDATE users SET password=%s WHERE clinic_id=%s AND role='clinic_admin' RETURNING id", (hash_password(body.password), clinic_id))
+        cur.execute("UPDATE users SET password=%s WHERE id=(SELECT p.account_id FROM clinics c JOIN clinicians p ON p.clinician_id=c.admin_id WHERE c.id=%s) RETURNING id", (hash_password(body.password), clinic_id))
         if not cur.fetchone():
             raise HTTPException(status_code=404, detail='Clinic admin account not found')
-        cur.execute("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE clinic_id=%s AND role='clinic_admin')", (clinic_id,))
+        cur.execute("DELETE FROM sessions WHERE user_id IN (SELECT p.account_id FROM clinics c JOIN clinicians p ON p.clinician_id=c.admin_id WHERE c.id=%s)", (clinic_id,))
     return {'ok': True}
 
 
@@ -620,8 +659,6 @@ def clinic_with_clinicians(cur, clinic: dict) -> dict:
 def create_clinic(body: ClinicInput, user=Depends(clinic_manager), conn=Depends(connection)):
     if not body.clinicians or not body.admin_username or not body.admin_password:
         raise HTTPException(status_code=400, detail='A clinic admin clinician, username and password are required')
-    if not body.clinicians[0].email:
-        raise HTTPException(status_code=400, detail='Clinic admin email is required')
     if not body.admin_username.strip() or len(body.admin_username.strip()) > 30:
         raise HTTPException(status_code=400, detail='Enter a valid clinic admin username')
     if len(body.admin_password) < 8:
@@ -638,20 +675,24 @@ def create_clinic(body: ClinicInput, user=Depends(clinic_manager), conn=Depends(
             (body.clinic_name, body.contact_number, body.email, body.business_address, user["id"]),
         )
         clinic = cur.fetchone()
+        cur.execute("UPDATE clinics SET state=%s,city=%s WHERE id=%s", (body.state, body.city, clinic["id"]))
+        clinic.update(state=body.state, city=body.city)
         saved_ids = save_clinicians(cur, clinic["id"], body.clinicians, user['id'], first_is_admin=True)
         account_id = create_clinic_account(cur, body.admin_username, body.admin_password, body.clinicians[0].name,
                                           "clinic_admin", clinic["id"])
         cur.execute("UPDATE clinicians SET account_id=%s WHERE clinician_id=%s", (account_id, saved_ids[0]))
+        cur.execute("UPDATE clinics SET admin_id=%s WHERE id=%s", (saved_ids[0], clinic["id"]))
+        clinic["admin_id"] = saved_ids[0]
         return {"clinic": clinic_with_clinicians(cur, clinic)}
 
 
 @app.put("/api/clinics/{clinic_id}")
 def update_clinic(clinic_id: int, body: ClinicInput, user=Depends(marketing_user), conn=Depends(connection)):
     with conn.cursor() as cur:
-        cur.execute("SELECT 1 FROM users WHERE clinic_id=%s AND role='clinic_admin'", (clinic_id,))
+        cur.execute("SELECT admin_id FROM clinics WHERE id=%s AND admin_id IS NOT NULL", (clinic_id,))
         has_admin = cur.fetchone() is not None
-        if not has_admin and (not body.admin_username or not body.admin_password or len(body.admin_password) < 8 or not body.clinicians or not body.clinicians[0].email):
-            raise HTTPException(status_code=400, detail='Assign a clinic admin with email, username and password')
+        if not has_admin and (not body.admin_username or not body.admin_password or len(body.admin_password) < 8 or not body.clinicians):
+            raise HTTPException(status_code=400, detail='Assign a clinic admin with username and password')
         if not has_admin:
             cur.execute('SELECT 1 FROM users WHERE lower(username)=lower(%s)', (body.admin_username.strip(),))
             if cur.fetchone():
@@ -664,6 +705,8 @@ def update_clinic(clinic_id: int, body: ClinicInput, user=Depends(marketing_user
         clinic = cur.fetchone()
         if clinic is None:
             raise HTTPException(status_code=404, detail="Clinic not found")
+        cur.execute("UPDATE clinics SET state=COALESCE(%s,state),city=COALESCE(%s,city) WHERE id=%s RETURNING state,city", (body.state, body.city, clinic_id))
+        clinic.update(cur.fetchone())
         if body.clinicians is not None:
             saved_ids = save_clinicians(cur, clinic_id, body.clinicians, user['id'], first_is_admin=not has_admin)
         if not has_admin:
@@ -671,6 +714,8 @@ def update_clinic(clinic_id: int, body: ClinicInput, user=Depends(marketing_user
                                               "clinic_admin", clinic_id)
             first_id = saved_ids[0]
             cur.execute('UPDATE clinicians SET account_id=%s WHERE clinician_id=%s AND clinic_id=%s', (account_id, first_id, clinic_id))
+            cur.execute('UPDATE clinics SET admin_id=%s WHERE id=%s', (first_id, clinic_id))
+            clinic['admin_id'] = first_id
         return {"clinic": clinic_with_clinicians(cur, clinic)}
 
 
@@ -1868,6 +1913,15 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
         raise HTTPException(403, "Dispatch access is restricted")
     order = get_order(order_id, user)
     batches = deepcopy(order.get("batches") or [])
+    shipment = (batches[body.batch_number - 1] if batches and body.batch_number <= len(batches)
+                else order if not batches and body.batch_number == 1 else {})
+    if shipment.get("status") == "dispatch_completed":
+        if (shipment.get("dispatch_reference_number") != body.reference_number or
+                shipment.get("dispatched_count") != body.aligner_count):
+            raise HTTPException(409, "Batch is already dispatched")
+        with psycopg.connect(settings.database_url) as conn:
+            save_dispatches(conn, order)
+        return {"order": public_order(order, user)}
     clinic = order.get("clinic") or {}
     shipping_address = order.get("shipping_address") or clinic.get("business_address")
     if not str(shipping_address or "").strip() or any(
@@ -1921,6 +1975,8 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
         return_document=ReturnDocument.AFTER)
     if updated is None:
         raise HTTPException(409, "Order changed; reload and try again")
+    with psycopg.connect(settings.database_url) as conn:
+        save_dispatches(conn, updated)
     return {"order": public_order(updated, user)}
 
 
@@ -2785,4 +2841,3 @@ def delete_order_document(order_id: str, document_id: str, user=Depends(current_
         storage_path(settings.data_dir / "orders", key).unlink(missing_ok=True)
     else:
         files.delete(ObjectId(document_id))
-
