@@ -1,4 +1,5 @@
 import 'batch_counts_dialog.dart';
+import 'batch_allocation.dart';
 import 'plan_counts.dart';
 import 'dart:async';
 import 'dart:math';
@@ -1241,17 +1242,16 @@ class _OrderDetailPageState extends State<OrderDetailPage>
   }
 
   Map<String, int> availablePlanCounts() {
-    const keys = ['templates', 'upper_aligners', 'lower_aligners', 'retainers'];
     final planned = ((order?['plan_versions'] as List?)?.lastOrNull
             as Map?)?['quantities'] as Map? ??
         {};
     final available = {
-      for (final key in keys) key: (planned[key] as int?) ?? 0
+      for (final key in batchCountKeys) key: (planned[key] as int?) ?? 0
     };
     for (final batch in (order?['batches'] as List? ?? [])) {
       final counts = (batch as Map)['quantities'] as Map?;
       if (counts != null) {
-        for (final key in keys) {
+        for (final key in batchCountKeys) {
           available[key] = available[key]! - ((counts[key] as int?) ?? 0);
         }
       }
@@ -1261,7 +1261,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
 
   Future<void> approveCountedPlan() async {
     final counts = await showBatchCountsDialog(context,
-        batchNumber: 1, available: availablePlanCounts());
+        batchNumber: 1,
+        available: availablePlanCounts(),
+        allocated: batchOffsets([]).first);
     if (counts == null || !mounted) return;
     await action('POST', '/api/orders/${widget.orderId}/status', {
       'status': 'clinician_approved',
@@ -1277,7 +1279,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
       return;
     }
     final counts = await showBatchCountsDialog(context,
-        batchNumber: number, available: available);
+        batchNumber: number,
+        available: available,
+        allocated: batchOffsets(order?['batches'] as List? ?? []).last);
     if (counts == null || !mounted) return;
     await action('POST', '/api/orders/${widget.orderId}/request-batch', {
       'batch_number': number,
@@ -2515,6 +2519,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                         ? 4
                                         : 5;
     final counted = order?['dispatch_mode'] == 'plan_counts';
+    final offsets = batchOffsets(counted ? batches ?? [] : []);
     final incremental =
         order?['dispatch_mode'] == 'first_batch_only' || counted;
     final allocated = batches?.fold<int>(
@@ -2662,7 +2667,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                         fontWeight: FontWeight.w600)),
                                 subtitle: Text(counted
                                     ? formatBatchCounts(
-                                        batches[i]['quantities'] as Map?)
+                                        batches[i]['quantities'] as Map?,
+                                        offsets[i])
                                     : '${batches[i]['quantity']} ${batches[i]['quantity'] == 1 ? 'aligner' : 'aligners'}'),
                                 trailing: i + 1 == requestNumber &&
                                         canRequestBatch
@@ -3178,6 +3184,14 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                             .circle_outlined)),
                                           ]))),
                               if (compact) mobileBatches,
+                              if (compact &&
+                                  counted &&
+                                  number != null &&
+                                  batches != null &&
+                                  number > 0 &&
+                                  number <= batches.length)
+                                Text(
+                                    'Batch $number · ${formatBatchCounts(batches[number - 1]['quantities'] as Map?, offsets[number - 1])}'),
                               if (compact)
                                 sectionListCard
                               else if (MediaQuery.sizeOf(context).width < 1024)
@@ -3457,8 +3471,13 @@ String documentLabel(String category) =>
     }[category] ??
     category;
 
-String formatBatchCounts(Map? counts) {
+String formatBatchCounts(Map? counts, Map<String, int> allocated) {
   if (counts == null) return 'Counts not recorded';
-  return 'Templates ${counts['templates']}  |  Upper ${counts['upper_aligners']}  |  '
-      'Lower ${counts['lower_aligners']}  |  Retainers ${counts['retainers']}';
+  String arch(String key) {
+    final range = alignerRange(key, counts[key] as int?, allocated);
+    return range == null ? '${counts[key]}' : '${counts[key]} ($range)';
+  }
+
+  return 'Templates ${counts['templates']}  |  Upper ${arch('upper_aligners')}  |  '
+      'Lower ${arch('lower_aligners')}  |  Retainers ${counts['retainers']}';
 }

@@ -1,19 +1,25 @@
 import 'package:flutter/material.dart';
+import 'batch_allocation.dart';
 
 Future<Map<String, dynamic>?> showBatchCountsDialog(BuildContext context,
-    {required int batchNumber, required Map available}) {
+    {required int batchNumber,
+    required Map available,
+    required Map<String, int> allocated}) {
   return showDialog<Map<String, dynamic>>(
     context: context,
-    builder: (context) =>
-        _BatchCountsDialog(batchNumber: batchNumber, available: available),
+    builder: (context) => _BatchCountsDialog(
+        batchNumber: batchNumber, available: available, allocated: allocated),
   );
 }
 
 class _BatchCountsDialog extends StatefulWidget {
   const _BatchCountsDialog(
-      {required this.batchNumber, required this.available});
+      {required this.batchNumber,
+      required this.available,
+      required this.allocated});
   final int batchNumber;
   final Map available;
+  final Map<String, int> allocated;
 
   @override
   State<_BatchCountsDialog> createState() => _BatchCountsDialogState();
@@ -61,12 +67,13 @@ class _BatchCountsDialogState extends State<_BatchCountsDialog> {
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 labelText: entry.value,
-                helperText: counts[entry.key] == null || counts[entry.key]! < 0
-                    ? null
-                    : counts[entry.key]! <=
-                            (widget.available[entry.key] as int? ?? 0)
-                        ? 'Remaining ${(widget.available[entry.key] as int? ?? 0) - counts[entry.key]!}'
-                        : null,
+                helperText: [
+                  if (alignerRange(
+                          entry.key, counts[entry.key], widget.allocated)
+                      case final range?)
+                    range,
+                  'Remaining ${(widget.available[entry.key] as int? ?? 0) - (counts[entry.key] ?? 0)}',
+                ].join('  |  '),
                 errorText: counts[entry.key] == null || counts[entry.key]! < 0
                     ? 'Enter zero or a whole number'
                     : counts[entry.key]! >
