@@ -10,7 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pymongo import MongoClient, ReturnDocument, ASCENDING, DESCENDING
 from pymongo.errors import DuplicateKeyError
@@ -823,7 +823,22 @@ class IssueInput(BaseModel):
 
 
 class PlanQuantitiesInput(BaseModel):
-    templates: int = Field(ge=0, strict=True)
+    templates: int | None = Field(default=None, ge=0, strict=True)
+    upper_templates: int | None = Field(default=None, ge=0, strict=True)
+    lower_templates: int | None = Field(default=None, ge=0, strict=True)
+
+    @model_validator(mode="after")
+    def validate_templates(self):
+        if self.templates is not None:
+            if self.upper_templates is not None or self.lower_templates is not None:
+                raise ValueError("Use combined or separate template counts")
+        elif self.upper_templates is None or self.lower_templates is None:
+            raise ValueError("Enter both upper and lower templates")
+        return self
+
+    def model_dump(self, **kwargs):
+        return super().model_dump(**{**kwargs, "exclude_none": True})
+
     upper_aligners: int = Field(ge=0, strict=True)
     lower_aligners: int = Field(ge=0, strict=True)
     retainers: int = Field(ge=0, strict=True)
@@ -2109,7 +2124,7 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
     expected_counts = shipment.get("quantities")
     if expected_counts is not None:
         if body.packed_quantities is None or body.packed_quantities.model_dump() != expected_counts:
-            raise HTTPException(422, "Packed counts must match all four batch quantities")
+            raise HTTPException(422, "Packed counts must match all batch quantities")
         packed_count = expected_counts["upper_aligners"] + expected_counts["lower_aligners"]
     else:
         if body.aligner_count != expected:
@@ -2661,6 +2676,8 @@ def remaining_plan_counts(order, planned=None):
         if batch.get("quantities") is None:
             raise HTTPException(422, "Existing batches need separate counts before further allocation")
         for name in remaining:
+            if name not in batch["quantities"]:
+                raise HTTPException(422, "Resolve existing batch template counts before allocating this plan")
             remaining[name] -= batch["quantities"][name]
     exceeded = [name.replace("_", " ") for name, count in remaining.items() if count < 0]
     if exceeded:
@@ -2675,7 +2692,7 @@ def validate_batch_counts(quantities, remaining):
     if not any(counts.values()):
         raise HTTPException(422, "Enter at least one item for this batch")
     for name, count in counts.items():
-        if count > remaining[name]:
+        if name not in remaining or count > remaining[name]:
             raise HTTPException(422, name.replace("_", " ").capitalize() + " exceeds remaining quantity")
     return counts
 

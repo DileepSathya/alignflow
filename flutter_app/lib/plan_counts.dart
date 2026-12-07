@@ -19,13 +19,15 @@ class PlanCounts extends StatefulWidget {
 class _PlanCountsState extends State<PlanCounts> {
   final formKey = GlobalKey<FormState>();
   static const labels = {
-    'templates': 'Templates',
+    'templates': 'Templates (combined)',
+    'upper_templates': 'Upper templates',
+    'lower_templates': 'Lower templates',
     'upper_aligners': 'Upper',
     'lower_aligners': 'Lower',
     'retainers': 'Retainers',
   };
   late final controllers = {
-    for (final name in labels.keys)
+    for (final name in labels.keys.where((key) => key != 'templates'))
       name: TextEditingController(
           text: widget.quantities?[name]?.toString() ?? ''),
   };
@@ -42,7 +44,8 @@ class _PlanCountsState extends State<PlanCounts> {
   Widget build(BuildContext context) => Form(
         key: formKey,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final entry in labels.entries) ...[
+          if (widget.quantities?['templates'] != null) Text('Templates (combined): ${widget.quantities?['templates']}'),
+          for (final entry in labels.entries.where((entry) => entry.key != 'templates')) ...[
             if (entry.key == 'upper_aligners') const Text('Aligners'),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),

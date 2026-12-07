@@ -439,6 +439,8 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
   final packedCounts = {
     for (final key in [
       'templates',
+      'upper_templates',
+      'lower_templates',
       'upper_aligners',
       'lower_aligners',
       'retainers'
@@ -482,7 +484,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
     final counted = batch?['quantities'] != null;
     final packed = counted
         ? {
-            for (final entry in packedCounts.entries)
+            for (final entry in packedCounts.entries.where((entry) => (batch?['quantities'] as Map).containsKey(entry.key)))
               entry.key: int.parse(entry.value.text)
           }
         : <String, int>{};
@@ -650,8 +652,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
         entry.key: int.tryParse(entry.value.text)
     };
     final countsMatch = counted &&
-        packedValues.entries
-            .every((entry) => entry.value == expectedCounts[entry.key]);
+        expectedCounts.entries.every((entry) => packedValues[entry.key] == entry.value);
     final clinic = order?['clinic'] as Map? ?? {};
     final address =
         '${order?['shipping_address'] ?? clinic['business_address'] ?? ''}'
@@ -883,7 +884,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                       LayoutBuilder(builder: (context, constraints) {
                         if (counted) {
                           return Column(children: [
-                            for (final entry in packedCounts.entries)
+                            for (final entry in packedCounts.entries.where((entry) => expectedCounts.containsKey(entry.key)))
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
                                 child: TextField(
@@ -894,7 +895,9 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                                   ],
                                   decoration: InputDecoration(
                                     labelText: const {
-                                      'templates': 'Templates',
+                                      'templates': 'Templates (combined)',
+    'upper_templates': 'Upper templates',
+    'lower_templates': 'Lower templates',
                                       'upper_aligners': 'Upper aligners',
                                       'lower_aligners': 'Lower aligners',
                                       'retainers': 'Retainers'
@@ -1057,6 +1060,6 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
 String batchCountSummary(Map batch) {
   final counts = batch['quantities'] as Map?;
   if (counts == null) return "${batch['quantity'] ?? '—'} aligners";
-  return "Templates ${counts['templates']} · Upper ${counts['upper_aligners']} · "
+  return "${counts.containsKey('templates') ? "Templates ${counts['templates']}" : "Upper templates ${counts['upper_templates']} · Lower templates ${counts['lower_templates']}"} · Upper ${counts['upper_aligners']} · "
       "Lower ${counts['lower_aligners']} · Retainers ${counts['retainers']}";
 }

@@ -1,5 +1,7 @@
 const batchCountKeys = [
   'templates',
+  'upper_templates',
+  'lower_templates',
   'upper_aligners',
   'lower_aligners',
   'retainers'

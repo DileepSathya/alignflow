@@ -137,3 +137,6 @@ CREATE TABLE IF NOT EXISTS payments (
     received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS payments_dispatch_id_idx ON payments(dispatch_id);
+
+ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS upper_template_qty INTEGER CHECK (upper_template_qty >= 0);
+ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS lower_template_qty INTEGER CHECK (lower_template_qty >= 0);

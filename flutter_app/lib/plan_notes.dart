@@ -16,7 +16,9 @@ String treatmentPlanNote({
 
   final upper = count('upper_aligners');
   final lower = count('lower_aligners');
-  final templates = count('templates');
+  final upperTemplates = count('upper_templates');
+  final lowerTemplates = count('lower_templates');
+  final templates = upperTemplates != null && lowerTemplates != null ? upperTemplates + lowerTemplates : count('templates');
   final retainers = count('retainers');
   final total =
       upper != null && lower != null && templates != null && retainers != null
@@ -33,8 +35,8 @@ Clinic name: $clinic
 Requirement:
 
 ALIGNERS
-Upper aligners: ${upper ?? ''}    Upper templates:
-Lower aligners: ${lower ?? ''}    Lower templates:
+Upper aligners: ${upper ?? ''}    Upper templates: ${upperTemplates ?? ''}
+Lower aligners: ${lower ?? ''}    Lower templates: ${lowerTemplates ?? ''}
 Retainers are mandatory after the final aligner stage.
 
 TOTAL TRAYS

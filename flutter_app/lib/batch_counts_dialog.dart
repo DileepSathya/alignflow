@@ -27,13 +27,15 @@ class _BatchCountsDialog extends StatefulWidget {
 
 class _BatchCountsDialogState extends State<_BatchCountsDialog> {
   static const labels = {
-    'templates': 'Templates',
+    'templates': 'Templates (combined)',
+    'upper_templates': 'Upper templates',
+    'lower_templates': 'Lower templates',
     'upper_aligners': 'Upper aligners',
     'lower_aligners': 'Lower aligners',
     'retainers': 'Retainers',
   };
-  final controllers = {
-    for (final name in labels.keys) name: TextEditingController(text: '0')
+  late final controllers = {
+    for (final name in labels.keys.where(widget.available.containsKey)) name: TextEditingController(text: '0')
   };
 
   @override
@@ -60,7 +62,7 @@ class _BatchCountsDialogState extends State<_BatchCountsDialog> {
       content: SizedBox(
         width: 380,
         child: ListView(shrinkWrap: true, children: [
-          for (final entry in labels.entries)
+          for (final entry in labels.entries.where((entry) => widget.available.containsKey(entry.key)))
             TextFormField(
               controller: controllers[entry.key],
               keyboardType: TextInputType.number,

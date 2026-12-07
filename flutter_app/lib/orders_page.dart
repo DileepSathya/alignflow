@@ -1247,12 +1247,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             as Map?)?['quantities'] as Map? ??
         {};
     final available = {
-      for (final key in batchCountKeys) key: (planned[key] as int?) ?? 0
+      for (final key in batchCountKeys.where(planned.containsKey)) key: (planned[key] as int?) ?? 0
     };
     for (final batch in (order?['batches'] as List? ?? [])) {
       final counts = (batch as Map)['quantities'] as Map?;
       if (counts != null) {
-        for (final key in batchCountKeys) {
+        for (final key in available.keys) {
           available[key] = available[key]! - ((counts[key] as int?) ?? 0);
         }
       }
@@ -3510,6 +3510,6 @@ String formatBatchCounts(Map? counts, Map<String, int> allocated) {
     return range == null ? '${counts[key]}' : '${counts[key]} ($range)';
   }
 
-  return 'Templates ${counts['templates']}  |  Upper ${arch('upper_aligners')}  |  '
+  return '${counts.containsKey('templates') ? "Templates ${counts['templates']}" : "Upper templates ${counts['upper_templates']} · Lower templates ${counts['lower_templates']}"}  |  Upper ${arch('upper_aligners')}  |  '
       'Lower ${arch('lower_aligners')}  |  Retainers ${counts['retainers']}';
 }
