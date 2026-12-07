@@ -673,7 +673,12 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
   String? error;
   late final requestId =
       '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x7fffffff)}-${Random.secure().nextInt(0x7fffffff)}';
-  final List<PlatformFile> scanFiles = [];
+  final Map<String, List<PlatformFile>> files = {
+    'scan': [],
+    'xray': [],
+    'photograph': []
+  };
+  bool get readyForReview => files.values.every((items) => items.isNotEmpty);
   String? createdOrderId;
   int uploadedCount = 0;
   @override
@@ -688,20 +693,26 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
     super.dispose();
   }
 
-  Future<void> pickScanFiles() async {
+  Future<void> pickFiles(String category) async {
     final result = await FilePicker.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['stl', 'pdf', 'jpg', 'jpeg', 'png']);
+        allowedExtensions: category == 'scan'
+            ? ['stl', 'pdf', 'jpg', 'jpeg', 'png']
+            : ['pdf', 'jpg', 'jpeg', 'png']);
     if (result.isNotEmpty && mounted) {
-      setState(() => scanFiles.addAll(result));
+      setState(() => files[category]!.addAll(result));
     }
   }
 
   Future<void> save({bool sendForReview = false}) async {
-    if (sendForReview && scanFiles.isEmpty) return;
+    if (sendForReview && !readyForReview) return;
     if (name.text.trim().isEmpty || clinicId == null || clinicianId == null) {
       setState(
           () => error = 'Enter patient name, then select a clinic and doctor.');
+      return;
+    }
+    if (notes.text.trim().isEmpty) {
+      setState(() => error = 'Enter case notes.');
       return;
     }
     final parsedAge =
@@ -734,10 +745,14 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
             })
           : null;
       createdOrderId ??= (result!['order'] as Map)['order_id'] as String;
-      while (uploadedCount < scanFiles.length) {
+      final uploads = [
+        for (final entry in files.entries)
+          for (final file in entry.value) (category: entry.key, file: file)
+      ];
+      while (uploadedCount < uploads.length) {
         await widget.api.uploadOrderFile(
-            createdOrderId!, scanFiles[uploadedCount],
-            category: 'scan');
+            createdOrderId!, uploads[uploadedCount].file,
+            category: uploads[uploadedCount].category);
         uploadedCount++;
       }
       if (sendForReview) {
@@ -760,7 +775,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
     final clinic =
         widget.clinics.where((item) => item['id'] == clinicId).firstOrNull;
     return AlertDialog(
-        title: const Text('Upload patient details'),
+        title: const Text('Create order'),
         content: SizedBox(
             width: 560,
             child: SingleChildScrollView(
@@ -768,42 +783,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                  const Text(
-                      'Create a new order from the details received on WhatsApp.'),
                   const SizedBox(height: 16),
-                  TextField(
-                      controller: name,
-                      decoration:
-                          const InputDecoration(labelText: 'Patient name *')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: mobile,
-                      keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(
-                          labelText: 'Patient mobile (optional)')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: email,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(
-                          labelText: 'Patient email (optional)')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: clinicPatientId,
-                      decoration: const InputDecoration(
-                          labelText: 'Clinic patient ID (optional)')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: caseId,
-                      decoration: const InputDecoration(
-                          labelText: 'Case ID (optional)')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: age,
-                      keyboardType: TextInputType.number,
-                      decoration:
-                          const InputDecoration(labelText: 'Age (optional)')),
-                  const SizedBox(height: 12),
                   DropdownButtonFormField<int>(
                       initialValue: clinicId,
                       decoration: const InputDecoration(labelText: 'Clinic *'),
@@ -812,7 +792,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                               value: item['id'] as int,
                               child: Text(item['clinic_name'] as String)))
                           .toList(),
-                      onChanged: widget.clinics.length == 1
+                      onChanged: saving || createdOrderId != null || widget.clinics.length == 1
                           ? null
                           : (value) => setState(() {
                                 selectedClinicId = value;
@@ -829,38 +809,75 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                                 value: person['clinician_id'] as int,
                                 child: Text(person['name'] as String)))
                             .toList(),
-                        onChanged: (value) =>
+                        onChanged: saving || createdOrderId != null ? null : (value) =>
                             setState(() => clinicianId = value)),
                     Text(
                         'Contact: ${clinic['contact_number']}  •  ${clinic['email'] ?? 'No email'}'),
                   ],
                   const SizedBox(height: 12),
                   TextField(
-                      controller: notes,
-                      maxLines: 3,
-                      decoration: const InputDecoration(
-                          labelText: 'Case notes/ Treatment Plan (optional)')),
+                      controller: name,
+                      enabled: !saving && createdOrderId == null,
+                      decoration: InputDecoration(labelText: 'Patient name *')),
                   const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                      onPressed: saving || createdOrderId != null
-                          ? null
-                          : pickScanFiles,
-                      icon: const Icon(Icons.upload_file),
-                      label: const Text('Upload Scan Documents')),
+                  TextField(
+                      controller: mobile,
+                      enabled: !saving && createdOrderId == null,
+                      decoration: InputDecoration(
+                          labelText: 'Patient mobile (optional)')),
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: email,
+                      enabled: !saving && createdOrderId == null,
+                      decoration: InputDecoration(
+                          labelText: 'Patient email (optional)')),
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: caseId,
+                      enabled: !saving && createdOrderId == null,
+                      decoration:
+                          InputDecoration(labelText: 'Case ID (optional)')),
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: clinicPatientId,
+                      enabled: !saving && createdOrderId == null,
+                      decoration: InputDecoration(
+                          labelText: 'Clinic patient ID (optional)')),
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: age,
+                      enabled: !saving && createdOrderId == null,
+                      decoration: InputDecoration(labelText: 'Age (optional)')),
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: notes,
+                      enabled: !saving && createdOrderId == null,
+                      maxLines: 3,
+                      decoration:
+                          const InputDecoration(labelText: 'Case Notes *')),
+                  const SizedBox(height: 12),
                   const Text(
-                      'At least one Scan Document is needed for planner review. PDF, JPG, PNG, or STL.'),
-                  for (var index = 0; index < scanFiles.length; index++)
-                    ListTile(
-                      dense: true,
-                      title: Text(scanFiles[index].name),
-                      trailing: createdOrderId == null
-                          ? IconButton(
-                              tooltip: 'Remove file',
-                              icon: const Icon(Icons.close),
-                              onPressed: () =>
-                                  setState(() => scanFiles.removeAt(index)))
-                          : null,
-                    ),
+                      'Planner review requires at least one file in each category.'),
+                  for (final entry in files.entries) ...[
+                    OutlinedButton.icon(
+                        onPressed: saving || createdOrderId != null
+                            ? null
+                            : () => pickFiles(entry.key),
+                        icon: const Icon(Icons.upload_file),
+                        label: Text('Upload ' + documentLabel(entry.key))),
+                    if (entry.value.isEmpty) const Text('No files selected'),
+                    for (final file in entry.value)
+                      ListTile(
+                          title: Text(file.name),
+                          trailing: createdOrderId != null
+                              ? null
+                              : IconButton(
+                                  icon: const Icon(Icons.close),
+                                  onPressed: saving
+                                      ? null
+                                      : () => setState(
+                                          () => entry.value.remove(file)))),
+                  ],
                   if (error != null)
                     Padding(
                         padding: const EdgeInsets.only(top: 10),
@@ -873,9 +890,9 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
               child: const Text('Cancel')),
           FilledButton(
               onPressed: saving ? null : () => save(),
-              child: Text(saving ? 'Submitting...' : 'Submit order')),
+              child: Text(saving ? 'Submitting...' : 'Submit')),
           FilledButton(
-              onPressed: saving || scanFiles.isEmpty
+              onPressed: saving || !readyForReview
                   ? null
                   : () => save(sendForReview: true),
               child: const Text('Submit for planner review'))
@@ -2044,7 +2061,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
   Widget documentPanel(Map<String, dynamic> data, String category,
       {bool mobilePage = false, VoidCallback? rebuildMobilePage}) {
     final isScan = category == 'scan';
-    final title = isScan ? 'Scan Documents' : 'Plan Documents';
+    final title = documentLabel(category);
+    final versioned = category == 'scan' || category == 'plan';
     final versions = (data['${category}_versions'] as List? ?? []).cast<Map>();
     final latest = data['${category}_version'] as int? ?? 0;
     final requested = isScan ? selectedScanVersion : selectedPlanVersion;
@@ -2056,7 +2074,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           (assignedCategory == category ||
               (isScan && assignedCategory == null)) &&
           ((isScan && assignedCategory == null) ||
-              (document['${category}_version'] ?? 1) == selected);
+              (!versioned ||
+                  (document['${category}_version'] ?? 1) == selected));
     }).toList();
     final heading = '$title (${documents.length})';
     if (!mobilePage && MediaQuery.sizeOf(context).width < 600) {
@@ -2121,7 +2140,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       rebuildMobilePage?.call();
                     },
             ),
-          if (!workflowReadOnly &&
+          if (versioned &&
+              !workflowReadOnly &&
               data['status'] != 'cancelled' &&
               (isScan || ['planning', 'admin'].contains(widget.role)))
             OutlinedButton.icon(
@@ -2152,9 +2172,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         if (documents.isEmpty && versions.isEmpty) const Text('No files yet'),
         if (!workflowReadOnly &&
             data['status'] != 'cancelled' &&
-            versions.isNotEmpty &&
-            selected == latest &&
-            (isScan || ['planning', 'admin'].contains(widget.role)))
+            (!versioned || versions.isNotEmpty && selected == latest) &&
+            (versioned
+                ? (isScan || ['planning', 'admin'].contains(widget.role))
+                : (widget.role == 'admin' ||
+                        data['can_prepare_documents'] == true) &&
+                    ['scanner_review', 'scanner_missing']
+                        .contains(data['status'])))
           OutlinedButton.icon(
             onPressed: busy
                 ? null
@@ -2666,6 +2690,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 section: 'clinic'),
             documentPanel(data, 'scan'),
             documentPanel(data, 'plan'),
+            documentPanel(data, 'xray'),
+            documentPanel(data, 'photograph'),
             panel(
                 'Comments (${(data['comments'] as List).length})',
                 Column(
@@ -3291,6 +3317,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                       data['can_prepare_documents'] != false))
                                 FilledButton(
                                     onPressed: busy ||
+                                            !['xray', 'photograph'].every((category) => (data['documents'] as List).any((d) => d['category'] == category)) ||
                                             !(data['documents'] as List).any((d) =>
                                                 d['category'] == 'scan' &&
                                                 (d['scan_version'] ?? 1) ==
@@ -3322,3 +3349,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                             ])))));
   }
 }
+
+String documentLabel(String category) =>
+    const {
+      'scan': 'Scan Documents',
+      'plan': 'Plan Documents',
+      'xray': 'X-ray',
+      'photograph': 'Photographs'
+    }[category] ??
+    category;

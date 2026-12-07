@@ -11,7 +11,7 @@ class AdminOrderCreationTests(unittest.TestCase):
         self.admin = {"id": 7, "name": "Admin", "role": "admin"}
         self.body = main.OrderInput(request_id="admin-order-1", clinic_id=2,
                                     clinician_id=3, patient_name="Patient",
-                                    patient_mobile_number="5551234")
+                                    patient_mobile_number="5551234", notes="Case notes")
         self.conn = MagicMock()
         self.cursor = self.conn.cursor.return_value.__enter__.return_value
         self.cursor.fetchone.side_effect = [
@@ -30,6 +30,7 @@ class AdminOrderCreationTests(unittest.TestCase):
         self.assertEqual(order["created_by"], self.admin)
         self.assertEqual(order["status"], "scanner_review")
         self.assertIsNone(order["case_id"])
+        self.assertEqual(order["patient_id"], "PAT-000001")
         self.assertEqual((order["clinic_id"], order["clinician_id"]), (2, 3))
         store.return_value.insert_one.assert_called_once()
 

@@ -34,7 +34,7 @@ void main() {
             'order_id': 'ORD-1',
             'status': status,
             'review_revision': 3,
-            'documents': documents ?? [],
+            'documents': [...?documents, {'id': 'xray', 'name': 'xray.jpg', 'category': 'xray'}, {'id': 'photo', 'name': 'photo.jpg', 'category': 'photograph'}],
             'missing_request': missing,
             'can_prepare_documents': canPrepare,
             'checklist': [

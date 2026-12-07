@@ -91,6 +91,7 @@ void main() {
     await tester.tap(find.text('Create order'));
     await tester.pumpAndSettle();
     expect(find.text('Upload Scan Documents'), findsOneWidget);
+    expect(find.text('Patient ID (optional)'), findsNothing);
     expect(find.textContaining('Could not load required files'), findsNothing);
     expect(tester.widget<FilledButton>(find.widgetWithText(
         FilledButton, 'Submit for planner review')).onPressed, isNull);
@@ -104,9 +105,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Test clinician').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Submit order'));
+    await tester.enterText(fields.last, 'Case notes');
+    await tester.tap(find.text('Submit'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
+    expect(api.submitted!.containsKey('patient_id'), isFalse);
     expect(api.submitted?['clinic_id'], 2);
     expect(api.submitted?['clinician_id'], 3);
     expect(count, 1);

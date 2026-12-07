@@ -790,6 +790,7 @@ class OrderInput(BaseModel):
     notes: str = Field(default="", max_length=10000)
 
 
+
 class PatientUpdate(BaseModel):
     case_id: str | None = None
     patient_name: str = Field(min_length=1, max_length=160)
@@ -1161,6 +1162,12 @@ def submit_documents(order_id: str, user=Depends(current_user)):
     files = scan_document_ids(doc)
     if not files:
         raise HTTPException(status_code=409, detail="Upload at least one Scan Document before submitting")
+    categories = {document_category(d, checklist_document_ids(doc))
+                  for d in doc.get("documents", [])}
+    missing = [label for category, label in [("xray", "X-ray"), ("photograph", "Photographs")]
+               if category not in categories]
+    if missing:
+        raise HTTPException(status_code=409, detail="Upload at least one file in " + ", ".join(missing))
     previous = (doc.get("missing_request") or {}).get("scan_document_ids")
     if previous is not None and not set(files) - set(previous):
         raise HTTPException(status_code=409, detail="Upload corrected or missing Scan Documents before resubmitting")
@@ -1398,6 +1405,8 @@ def create_order(body: OrderInput, user=Depends(current_user), conn=Depends(conn
         raise HTTPException(status_code=400, detail="Choose a clinician at this clinic")
     if not body.patient_name.strip():
         raise HTTPException(status_code=422, detail="Patient name is required")
+    if not body.notes.strip():
+        raise HTTPException(status_code=422, detail="Case notes are required")
     mobile = (body.patient_mobile_number or "").strip()
     reference = (body.clinic_patient_id or "").strip() or None
     email = (body.patient_email or "").strip() or None
@@ -2752,8 +2761,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
         checklist_id = ""
     if not isinstance(category, str):
         category = ""
-    if (category not in {"", "scan", "plan"} or (category and issue_id) or
-            (category == "plan" and checklist_id)):
+    if (category not in {"", "scan", "plan", "xray", "photograph"} or (category and issue_id) or
+            (category in {"plan", "xray", "photograph"} and checklist_id)):
         raise HTTPException(status_code=400, detail="Document category does not match this upload")
     if checklist_id:
         if not can_prepare_documents(doc, user) or doc["status"] not in SCANNER_STEPS:
@@ -2761,6 +2770,9 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
         item = next((i for i in doc.get("checklist", []) if i["id"] == checklist_id), None)
         if item is None or Path(file.filename or "").suffix.lower() not in item["extensions"]:
             raise HTTPException(status_code=400, detail="File type does not match the checklist item")
+    if category in {"xray", "photograph"} and (
+            not can_prepare_documents(doc, user) or doc["status"] not in SCANNER_STEPS):
+        raise HTTPException(status_code=403, detail="Uploads require an editable case and a document preparer")
     is_scan = bool(checklist_id or category == "scan")
     target_plan_version = latest_plan_version(doc)
     if category == "plan":
@@ -2777,6 +2789,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
     filename = (file.filename or "file").split("/")[-1].split("\\")[-1][:200]
     if file.content_type not in allowed or not filename.lower().endswith((".pdf", ".jpg", ".jpeg", ".png", ".stl")):
         raise HTTPException(status_code=400, detail="Use PDF, JPG, PNG, or STL")
+    if category in {"xray", "photograph"} and filename.lower().endswith(".stl"):
+        raise HTTPException(status_code=400, detail="Use PDF, JPG, or PNG for X-ray and Photographs")
     try:
         key, size, checksum = await save_upload(settings.data_dir / "orders", order_id, file)
     except ValueError as exc:

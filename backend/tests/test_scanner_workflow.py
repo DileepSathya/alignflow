@@ -47,6 +47,15 @@ class ScannerTests(unittest.TestCase):
             fn(*args, **kwargs)
         self.assertEqual(caught.exception.status_code, code)
 
+    def test_review_requires_every_upload_category(self):
+        self.doc['documents'] = [{'id': 'scan', 'category': 'scan'}]
+        self.assert_status(409, main.submit_documents, self.doc['order_id'], user=ADMIN)
+        self.doc['documents'].append({'id': 'xray', 'category': 'xray'})
+        self.assert_status(409, main.submit_documents, self.doc['order_id'], user=ADMIN)
+        self.doc['documents'].append({'id': 'photo', 'category': 'photograph'})
+        self.assertEqual(main.submit_documents(self.doc['order_id'], user=ADMIN)['order']['status'],
+                         main.DOCUMENT_REVIEW)
+
     def test_scan_versions_preserve_legacy_and_create_empty_latest(self):
         self.doc['documents'] = [{'id': 'legacy', 'name': 'scan.stl', 'category': 'scan'}]
         self.assertEqual(main.public_order(self.doc)['scan_version'], 1)
@@ -188,6 +197,7 @@ class ScannerTests(unittest.TestCase):
                 main.ChecklistInput(document_ids=docs, text="Instructions" if item["allow_text"] else ""), user=user)
         self.assert_status(403, main.update_checklist, self.doc["order_id"], "upper_arch",
                            main.ChecklistInput(verified=True), user=user)
+        self.doc["documents"].extend([{"id": "xray", "category": "xray"}, {"id": "photo", "category": "photograph"}])
         result = main.submit_documents(self.doc["order_id"], user=user)
         self.assertEqual(result["order"]["status"], main.DOCUMENT_REVIEW)
 
@@ -272,6 +282,7 @@ class ScannerTests(unittest.TestCase):
             main.update_checklist(self.doc['order_id'], item['id'],
                 main.ChecklistInput(waiver_reason='Approved clinical exception'), user=ADMIN)
         self.doc['documents'] = [{'id': 'scan', 'name': 'scan.stl', 'category': 'scan'}]
+        self.doc["documents"].extend([{"id": "xray", "category": "xray"}, {"id": "photo", "category": "photograph"}])
         main.submit_documents(self.doc['order_id'], user=SCANNER)
         result = main.approve_documents(self.doc['order_id'],
             main.DocumentDecision(revision=self.doc['review_revision']), user=PLANNER)['order']
@@ -323,6 +334,7 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result['documents'][0]['category'], 'scan')
         self.assert_status(403, main.update_checklist, order_id, 'upper_arch',
                            main.ChecklistInput(verified=True), user=ADMIN)
+        self.doc["documents"].extend([{"id": "xray", "category": "xray"}, {"id": "photo", "category": "photograph"}])
         self.assertEqual(main.submit_documents(order_id, user=ADMIN)['order']['status'], main.DOCUMENT_REVIEW)
 
     def test_uploaded_plan_cannot_be_used_in_scan_checklist(self):
@@ -366,6 +378,7 @@ class ScannerTests(unittest.TestCase):
                 self.doc['documents'].append({'id': key, 'name': key + item['extensions'][0]})
                 document_ids.append(key)
             item['document_ids'] = document_ids
+        self.doc["documents"].extend([{"id": "xray", "category": "xray"}, {"id": "photo", "category": "photograph"}])
         review = main.submit_documents(order_id, user=ADMIN)['order']
         self.assertEqual(review['status'], main.DOCUMENT_REVIEW)
         approved = main.approve_documents(order_id,
@@ -473,6 +486,7 @@ class ScannerTests(unittest.TestCase):
     def test_complete_review_releases_order_without_mapping(self):
         self.doc['documents'] = [{'id': 'scan', 'name': 'scan.stl', 'category': 'scan'}]
         order_id = self.doc['order_id']
+        self.doc["documents"].extend([{"id": "xray", "category": "xray"}, {"id": "photo", "category": "photograph"}])
         first = main.submit_documents(order_id, user=MARKETING)['order']
         issue = main.DocumentIssues(revision=first['review_revision'], document_ids=['scan'],
                                     note='Please replace this scan')
@@ -507,6 +521,7 @@ class ScannerTests(unittest.TestCase):
     def test_legacy_correction_request_does_not_require_remapping(self):
         self.doc.update(status='scanner_missing', missing_request={'mappings': {'upper_arch': {}}},
                         documents=[{'id': 'scan', 'name': 'scan.stl', 'checklist_id': 'upper_arch'}])
+        self.doc["documents"].extend([{"id": "xray", "category": "xray"}, {"id": "photo", "category": "photograph"}])
         self.assertEqual(main.submit_documents(self.doc['order_id'], user=ADMIN)['order']['status'],
                          main.DOCUMENT_REVIEW)
     def test_legacy_migration_targets_only_unassigned_unapproved_submissions(self):
