@@ -167,18 +167,18 @@ class _ScannerChecklistState extends State<ScannerChecklist> {
                     ]),
                   if (reviewing)
                     Wrap(spacing: 12, children: [
-                      FilledButton(
-                          onPressed:
-                              busy || flagged.isNotEmpty || documents.isEmpty
-                                  ? null
-                                  : () => run(() async {
-                                        await widget.api.request('POST',
-                                            '$base/document-review/approve', {
-                                          'revision':
-                                              widget.order['review_revision']
-                                        });
-                                      }),
-                          child: const Text('Approve documents')),
+                      if (widget.order['assigned_planner'] != null)
+                        FilledButton(
+                            onPressed: busy || flagged.isNotEmpty || documents.isEmpty
+                                    ? null
+                                    : () => run(() async {
+                                          await widget.api.request('POST',
+                                              '$base/document-review/approve', {
+                                            'revision':
+                                                widget.order['review_revision']
+                                          });
+                                        }),
+                            child: const Text('Approve documents')),
                       OutlinedButton(
                           onPressed: busy
                               ? null

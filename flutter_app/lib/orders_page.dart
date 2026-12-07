@@ -1,3 +1,5 @@
+import 'batch_counts_dialog.dart';
+import 'plan_counts.dart';
 import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
@@ -35,7 +37,7 @@ String orderStatusLabel(Object? status) =>
 String batchLabel(Map order, int number) {
   final batches = order['batches'] as List;
   final batch = batches[number - 1];
-  return 'Batch $number/${batches.length} · ${batch['quantity']} aligners · ${orderStatusLabel(batch['status'])}';
+  return 'Batch $number/${batches.length} ·${batch['quantity']} aligners ·${orderStatusLabel(batch['status'])}';
 }
 
 String assignedClinicianName(Map order) {
@@ -792,7 +794,9 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                               value: item['id'] as int,
                               child: Text(item['clinic_name'] as String)))
                           .toList(),
-                      onChanged: saving || createdOrderId != null || widget.clinics.length == 1
+                      onChanged: saving ||
+                              createdOrderId != null ||
+                              widget.clinics.length == 1
                           ? null
                           : (value) => setState(() {
                                 selectedClinicId = value;
@@ -809,8 +813,9 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                                 value: person['clinician_id'] as int,
                                 child: Text(person['name'] as String)))
                             .toList(),
-                        onChanged: saving || createdOrderId != null ? null : (value) =>
-                            setState(() => clinicianId = value)),
+                        onChanged: saving || createdOrderId != null
+                            ? null
+                            : (value) => setState(() => clinicianId = value)),
                     Text(
                         'Contact: ${clinic['contact_number']}  •  ${clinic['email'] ?? 'No email'}'),
                   ],
@@ -923,6 +928,10 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     with WidgetsBindingObserver {
   int? selectedScanVersion;
   int? selectedPlanVersion;
+  int? draftPlanVersion;
+  Map<String, String>? planDraft;
+  Timer? planSaveTimer;
+  Future<void> planSave = Future.value();
   final issueText = TextEditingController();
   final issueExpansion = <String, bool>{};
   final openConversations = <String>{};
@@ -1007,6 +1016,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (planSaveTimer?.isActive == true) unawaited(autosavePlan());
     requestTimer?.cancel();
     if (pendingRequestNumber != null) {
       unawaited(widget.api
@@ -1054,6 +1064,57 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     }
   }
 
+  void editPlanCounts(int version, Map<String, String> values) {
+    draftPlanVersion = version;
+    planDraft = values;
+    planSaveTimer?.cancel();
+    planSaveTimer = Timer(const Duration(milliseconds: 400), autosavePlan);
+  }
+
+  Future<void> autosavePlan() async {
+    try {
+      await flushPlanCounts();
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  Future<void> flushPlanCounts({bool submitting = false}) {
+    planSaveTimer?.cancel();
+    final api = widget.api;
+    final orderId = widget.orderId;
+    // Read the draft after earlier writes finish so a slow response cannot
+    // overwrite a newer edit or send the same draft twice.
+    final save = planSave.then((_) async {
+      final draft = planDraft;
+      if (draft == null) return;
+      final values = <String, int>{};
+      for (final entry in draft.entries) {
+        final count = int.tryParse(entry.value);
+        if (count == null || count < 0) {
+          if (submitting) {
+            throw ApiException('Enter a whole number of zero or more for each plan count.');
+          }
+          return;
+        }
+        values[entry.key] = count;
+      }
+      final result = await api.request('PUT',
+          '/api/orders/$orderId/plan-versions/$draftPlanVersion/quantities', values);
+      if (identical(planDraft, draft)) planDraft = null;
+      if (mounted) {
+        setState(() {
+          order = result['order'] as Map<String, dynamic>;
+          error = null;
+        });
+      }
+    });
+    // Keep the queue usable after a failed request. The caller sees the error
+    // and the draft stays available for another attempt.
+    planSave = save.catchError((Object _) {});
+    return save;
+  }
+
   Future<void> action(String method, String path,
       [Map<String, dynamic>? body]) async {
     setState(() {
@@ -1061,6 +1122,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
       error = null;
     });
     try {
+      if (planDraft != null) {
+        await flushPlanCounts(submitting: body?['status'] == 'plan_completed');
+      }
       if (path.endsWith('/status') && batchNumber != null) {
         body = {...?body, 'batch_number': batchNumber};
       }
@@ -1069,6 +1133,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         setState(() {
           final previousCurrent = order?['current_batch'];
           order = result['order'] as Map<String, dynamic>;
+          if (draftPlanVersion != order?['plan_version']) planDraft = null;
           if (selectedBatch == previousCurrent) selectedBatch = null;
         });
     } catch (e) {
@@ -1088,7 +1153,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       duration: const Duration(seconds: 5),
       content: Text(
-          'Requesting batch $number · $quantity ${quantity == 1 ? 'aligner' : 'aligners'}'),
+          'Requesting batch $number ·$quantity ${quantity == 1 ? 'aligner' : 'aligners'}'),
       action: SnackBarAction(
           label: 'Undo',
           onPressed: () {
@@ -1170,72 +1235,54 @@ class _OrderDetailPageState extends State<OrderDetailPage>
   }
 
   Future<void> submitPlan() async {
-    int? quantity = (order?['pending_aligner_quantity'] ??
-        order?['aligner_quantity']) as int?;
-    if (batchNumber == null && quantity == null) {
-      quantity = await showDialog<int>(
-          context: context,
-          builder: (context) => StatefulBuilder(
-              builder: (context, update) => AlertDialog(
-                      title: const Text('Required aligner quantity'),
-                      content: TextField(
-                          autofocus: true,
-                          keyboardType: TextInputType.number,
-                          onChanged: (value) =>
-                              update(() => quantity = int.tryParse(value))),
-                      actions: [
-                        TextButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('Cancel')),
-                        FilledButton(
-                            onPressed: (quantity ?? 0) > 0
-                                ? () => Navigator.pop(context, quantity)
-                                : null,
-                            child: const Text('Submit plan'))
-                      ])));
-      if (quantity == null || !mounted) return;
-    }
     await action('POST', '/api/orders/${widget.orderId}/status', {
       'status': 'plan_completed',
-      if (quantity != null) 'aligner_quantity': quantity
     });
   }
 
-  Future<void> editAlignerQuantity() async {
-    int? quantity;
-    final current = (order?['pending_aligner_quantity'] ??
-        order?['aligner_quantity']) as int?;
-    quantity = current;
-    final selected = await showDialog<bool>(
-        context: context,
-        builder: (context) => StatefulBuilder(builder: (context, update) {
-              final valid = (quantity ?? 0) > 0 && quantity != current;
-              return AlertDialog(
-                  title: const Text('Edit aligner count'),
-                  content: SizedBox(
-                      width: 360,
-                      child: ListView(shrinkWrap: true, children: [
-                        TextFormField(
-                            initialValue: current?.toString(),
-                            autofocus: true,
-                            keyboardType: TextInputType.number,
-                            onChanged: (value) =>
-                                update(() => quantity = int.tryParse(value))),
-                      ])),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Cancel')),
-                    FilledButton(
-                        onPressed:
-                            valid ? () => Navigator.pop(context, true) : null,
-                        child: const Text('Save'))
-                  ]);
-            }));
-    if (selected != true || !mounted) return;
-    await action('PATCH', '/api/orders/${widget.orderId}/aligner-quantity',
-        {'aligner_quantity': quantity});
-    if (mounted) setState(() => selectedAlignerVersion = null);
+  Map<String, int> availablePlanCounts() {
+    const keys = ['templates', 'upper_aligners', 'lower_aligners', 'retainers'];
+    final planned = ((order?['plan_versions'] as List?)?.lastOrNull
+            as Map?)?['quantities'] as Map? ??
+        {};
+    final available = {
+      for (final key in keys) key: (planned[key] as int?) ?? 0
+    };
+    for (final batch in (order?['batches'] as List? ?? [])) {
+      final counts = (batch as Map)['quantities'] as Map?;
+      if (counts != null) {
+        for (final key in keys) {
+          available[key] = available[key]! - ((counts[key] as int?) ?? 0);
+        }
+      }
+    }
+    return available;
+  }
+
+  Future<void> approveCountedPlan() async {
+    final counts = await showBatchCountsDialog(context,
+        batchNumber: 1, available: availablePlanCounts());
+    if (counts == null || !mounted) return;
+    await action('POST', '/api/orders/${widget.orderId}/status', {
+      'status': 'clinician_approved',
+      'quantities': counts,
+    });
+  }
+
+  Future<void> requestCountedBatch(int number) async {
+    final available = availablePlanCounts();
+    if (available.values.any((value) => value < 0)) {
+      setState(() =>
+          error = 'Plan quantities are below quantities already allocated.');
+      return;
+    }
+    final counts = await showBatchCountsDialog(context,
+        batchNumber: number, available: available);
+    if (counts == null || !mounted) return;
+    await action('POST', '/api/orders/${widget.orderId}/request-batch', {
+      'batch_number': number,
+      'quantities': counts,
+    });
   }
 
   Future<void> approvePlan() async {
@@ -1392,7 +1439,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     actions: [
                       if (mode == 'batches')
                         Text(
-                            'Allocated: $allocated / $total · ${allocated <= total ? 'Remaining: ${total - allocated}' : 'Exceeds by: ${allocated - total}'}'),
+                            'Allocated: $allocated / $total ·${allocated <= total ? 'Remaining: ${total - allocated}' : 'Exceeds by: ${allocated - total}'}'),
                       TextButton(
                           onPressed: () => Navigator.pop(context),
                           child: const Text('Cancel')),
@@ -1717,7 +1764,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           ListTile(
             leading: Icon(expanded ? Icons.expand_more : Icons.chevron_right),
             title: Text(
-                'Issue #${item['number']} · ${isOpen ? 'Open' : 'Resolved'}'),
+                'Issue #${item['number']} ·${isOpen ? 'Open' : 'Resolved'}'),
             trailing: (item['unread'] ?? 0) > 0 ? unreadBadge(item) : null,
             onTap: () => setState(() => issueExpansion[id] = !expanded),
           ),
@@ -1745,7 +1792,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                     PopupMenuItem(
                                         value: false,
                                         child: Text(
-                                            'Clarification only · resume interrupted stage')),
+                                            'Clarification only ·resume interrupted stage')),
                                     PopupMenuItem(
                                         value: true,
                                         child: Text('Plan revision required')),
@@ -1765,7 +1812,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                   {'raised_to': team})),
                     if (item['resolved_by'] != null)
                       Text(
-                          'Resolved by ${item['resolved_by']} · ${item['requires_plan_revision'] == true ? 'Plan revision required' : 'Clarification only'}'),
+                          'Resolved by ${item['resolved_by']} ·${item['requires_plan_revision'] == true ? 'Plan revision required' : 'Clarification only'}'),
                     issueDiscussion(item, data),
                   ]),
             ),
@@ -1834,7 +1881,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               dense: true,
               title: Text(reply['text'] as String),
               subtitle:
-                  Text('${reply['by']} · ${activityTimestamp(reply['at'])}'),
+                  Text('${reply['by']} ·${activityTimestamp(reply['at'])}'),
             );
           }),
         if (!workflowReadOnly && issue['resolved_at'] == null) ...[
@@ -1978,7 +2025,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final clock = [time.hour, time.minute, time.second]
         .map((part) => part.toString().padLeft(2, '0'))
         .join(':');
-    return '$date · $clock';
+    return '$date ·$clock';
   }
 
   String activityStatus(Object value) =>
@@ -2024,7 +2071,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     contentPadding: EdgeInsets.zero,
                     title: Text(entry['action'].toString()),
                     subtitle: Text([
-                      '${actor['name'] ?? 'Unknown user'} · '
+                      '${actor['name'] ?? 'Unknown user'} ·'
                           '${activityTimestamp(entry['at'])}',
                       if (next != null)
                         previous == null
@@ -2068,6 +2115,17 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final requested = isScan ? selectedScanVersion : selectedPlanVersion;
     final selected =
         versions.any((v) => v['version'] == requested) ? requested! : latest;
+    final planningIssueOpen = data['status'] == 'issue_raised' &&
+        (data['issues'] as List? ?? []).any((issue) =>
+            issue['raised_to'] == 'planning' && issue['resolved_at'] == null);
+    final canEditVersioned = !workflowReadOnly &&
+        (data['status'] != 'issue_raised' ||
+            planningIssueOpen &&
+                ['planning', 'admin'].contains(widget.role));
+    final canEditVersionedDocuments = const {
+      'scanner_review', 'scanner_missing', 'planner_document_review',
+      'submitted', 'planning_in_progress', 'issue_raised'
+    }.contains(data['status']);
     final documents = (data['documents'] as List).cast<Map>().where((document) {
       final assignedCategory = document['category'];
       return (document['issue_id'] as String? ?? '').isEmpty &&
@@ -2141,8 +2199,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     },
             ),
           if (versioned &&
-              !workflowReadOnly &&
+              canEditVersioned &&
               data['status'] != 'cancelled' &&
+              canEditVersionedDocuments &&
               (isScan || ['planning', 'admin'].contains(widget.role)))
             OutlinedButton.icon(
               onPressed: busy
@@ -2164,14 +2223,29 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               icon: const Icon(Icons.add),
               label: const Text('Create new version'),
             ),
+          if (category == 'plan' && versions.isNotEmpty)
+            PlanCounts(
+              key: ValueKey('plan-$selected'),
+              quantities: selected == draftPlanVersion && planDraft != null
+                  ? planDraft
+                  : versions.firstWhere(
+                  (v) => v['version'] == selected)['quantities'] as Map?,
+              editable: !workflowReadOnly &&
+                  data['status'] == 'planning_in_progress' &&
+                  selected == latest &&
+                  ['planning', 'admin'].contains(widget.role),
+              busy: busy,
+              onChanged: (values) => editPlanCounts(selected, values),
+            ),
           if (versions.isNotEmpty && documents.isEmpty)
             Text('No documents in V$selected.'),
-          if (selected != latest) const Text('Historical version · read-only'),
+          if (selected != latest) const Text('Historical version ·read-only'),
         ],
         for (final document in documents) documentTile(data, document),
         if (documents.isEmpty && versions.isEmpty) const Text('No files yet'),
-        if (!workflowReadOnly &&
+        if (canEditVersioned &&
             data['status'] != 'cancelled' &&
+            (!versioned || canEditVersionedDocuments) &&
             (!versioned || versions.isNotEmpty && selected == latest) &&
             (versioned
                 ? (isScan || ['planning', 'admin'].contains(widget.role))
@@ -2225,8 +2299,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               itemBuilder: (context) => const [
                 PopupMenuItem(
                     value: 'scan', child: Text('Assign to Scan Documents')),
-                PopupMenuItem(
-                    value: 'plan', child: Text('Assign to Plan Documents')),
+                PopupMenuItem(value: 'plan', child: Text('Assign to Plan')),
               ],
             )
           : documentDeleteButton(data, document),
@@ -2404,19 +2477,6 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final openCount = (data?['issues'] as List? ?? [])
         .where((i) => i['resolved_at'] == null)
         .length;
-    final canEditAlignerQuantity = !workflowReadOnly &&
-        data != null &&
-        !busy &&
-        (widget.role == 'admin' ||
-            (widget.role == 'planning' &&
-                (order!['assigned_planner'] as Map?)?['id'] ==
-                    widget.userId)) &&
-        (order!['issues'] as List).any((issue) =>
-            issue['raised_to'] == 'planning' && issue['resolved_at'] == null) &&
-        order!['first_batch_qc_approved_at'] == null &&
-        (batches == null ||
-            batches.isEmpty ||
-            batches.first['status'] != 'qc_approved');
     final compact = MediaQuery.sizeOf(context).width < 600;
     final currentPhase = data?['status'] == 'dispatch_completed'
         ? 6
@@ -2439,11 +2499,15 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                     : stageIndex < 15
                                         ? 4
                                         : 5;
-    final incremental = order?['dispatch_mode'] == 'first_batch_only';
+    final counted = order?['dispatch_mode'] == 'plan_counts';
+    final incremental =
+        order?['dispatch_mode'] == 'first_batch_only' || counted;
     final allocated = batches?.fold<int>(
             0, (sum, batch) => sum + ((batch['quantity'] as int?) ?? 0)) ??
         0;
-    final remaining = ((order?['aligner_quantity'] as int?) ?? 0) - allocated;
+    final remaining = counted
+        ? availablePlanCounts().values.fold<int>(0, (sum, value) => sum + value)
+        : ((order?['aligner_quantity'] as int?) ?? 0) - allocated;
     final requestNumber = incremental
         ? (batches?.length ?? 0) + 1
         : order?['current_batch'] as int?;
@@ -2478,9 +2542,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final requestQuantity = canRequestBatch && !incremental
         ? batches[requestNumber! - 1]['quantity']
         : null;
-    final requestLabel = incremental
-        ? 'Request batch $requestNumber · $remaining remaining'
-        : 'Request batch $requestNumber · $requestQuantity ${requestQuantity == 1 ? 'aligner' : 'aligners'}';
+    final requestLabel = counted
+        ? 'Request batch $requestNumber'
+        : incremental
+            ? 'Request batch $requestNumber ·$remaining remaining'
+            : 'Request batch $requestNumber ·$requestQuantity ${requestQuantity == 1 ? 'aligner' : 'aligners'}';
     final alignerVersions = (data?['aligner_versions'] as List? ?? []);
     final viewedVersion =
         selectedAlignerVersion ?? data?['aligner_version'] as int?;
@@ -2516,9 +2582,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           child: FilledButton.icon(
             onPressed: busy || pendingRequestNumber != null || !canRequestBatch
                 ? null
-                : () => incremental
-                    ? chooseNextBatch(requestNumber!, remaining)
-                    : queueBatchRequest(requestNumber!, requestQuantity as int),
+                : () => counted
+                    ? requestCountedBatch(requestNumber!)
+                    : incremental
+                        ? chooseNextBatch(requestNumber!, remaining)
+                        : queueBatchRequest(
+                            requestNumber!, requestQuantity as int),
             icon: busy || pendingRequestNumber != null
                 ? const SizedBox(
                     width: 18,
@@ -2576,16 +2645,22 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                     style: const TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w600)),
-                                subtitle: Text(
-                                    '${batches[i]['quantity']} ${batches[i]['quantity'] == 1 ? 'aligner' : 'aligners'}'),
+                                subtitle: Text(counted
+                                    ? formatBatchCounts(
+                                        batches[i]['quantities'] as Map?)
+                                    : '${batches[i]['quantity']} ${batches[i]['quantity'] == 1 ? 'aligner' : 'aligners'}'),
                                 trailing: i + 1 == requestNumber &&
                                         canRequestBatch
                                     ? TextButton(
-                                        onPressed: busy ||
-                                                pendingRequestNumber != null
-                                            ? null
-                                            : () => queueBatchRequest(i + 1,
-                                                batches[i]['quantity'] as int),
+                                        onPressed:
+                                            busy || pendingRequestNumber != null
+                                                ? null
+                                                : () => counted
+                                                    ? requestCountedBatch(i + 1)
+                                                    : queueBatchRequest(
+                                                        i + 1,
+                                                        batches[i]['quantity']
+                                                            as int),
                                         child: const Text('Request batch'))
                                     : Icon(
                                         batches[i]['status'] ==
@@ -2866,7 +2941,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                             height: 6),
                                                         DemoStatusPill(
                                                             label:
-                                                                '${(data['batches'] as List?)?.isNotEmpty == true ? 'Batch ${data['current_batch']} · ' : ''}${orderStatusLabel(data['status'])}',
+                                                                '${(data['batches'] as List?)?.isNotEmpty == true ? 'Batch ${data['current_batch']} ·' : ''}${orderStatusLabel(data['status'])}',
                                                             color: const {
                                                               'qc_approved',
                                                               'dispatch_completed'
@@ -2935,12 +3010,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                             const SizedBox(height: 8),
                                             if (compact)
                                               Text(
-                                                  '$viewedQuantity aligners · Planner: ${(data['assigned_planner'] as Map?)?['name'] ?? '—'}',
+                                                  '$viewedQuantity aligners ·Planner: ${(data['assigned_planner'] as Map?)?['name'] ?? '—'}',
                                                   style: const TextStyle(
                                                       fontSize: 13,
                                                       color: DemoStyle.muted)),
                                             Text(
-                                                'Created ${activityTimestamp(data['created_at'])} by ${(data['created_by'] as Map?)?['name'] ?? 'Unknown user'} · Modified ${activityTimestamp(data['updated_at'])}',
+                                                'Created ${activityTimestamp(data['created_at'])} by ${(data['created_by'] as Map?)?['name'] ?? 'Unknown user'} ·Modified ${activityTimestamp(data['updated_at'])}',
                                                 style: const TextStyle(
                                                     fontSize: 12,
                                                     color: DemoStyle.muted)),
@@ -2956,7 +3031,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                 selectedAlignerVersion !=
                                                     data['aligner_version'])
                                               const Text(
-                                                  'Viewing an older version · read only'),
+                                                  'Viewing an older version ·read only'),
                                             if (error != null)
                                               Text(error!,
                                                   style: const TextStyle(
@@ -3088,11 +3163,6 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                             .circle_outlined)),
                                           ]))),
                               if (compact) mobileBatches,
-                              if (canEditAlignerQuantity)
-                                TextButton.icon(
-                                    onPressed: editAlignerQuantity,
-                                    icon: const Icon(Icons.edit_outlined),
-                                    label: const Text('Edit aligner count')),
                               if (compact)
                                 sectionListCard
                               else if (MediaQuery.sizeOf(context).width < 1024)
@@ -3135,7 +3205,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                               if (!workflowReadOnly &&
                                   widget.role == 'planning' &&
                                   !widget.qcMode &&
-                                  data['status'] == 'submitted')
+                                  ['submitted', 'planner_document_review']
+                                      .contains(data['status']) &&
+                                  data['assigned_planner'] == null)
                                 FilledButton(
                                     onPressed: busy
                                         ? null
@@ -3145,7 +3217,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                             {}),
                                     child: const Text('Assign to me')),
                               if (widget.role == 'admin' &&
-                                  data['status'] == 'submitted' &&
+                                  ['submitted', 'planner_document_review']
+                                      .contains(data['status']) &&
                                   data['assigned_planner'] == null)
                                 Wrap(spacing: 8, children: [
                                   FilledButton(
@@ -3248,14 +3321,25 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                           widget.userId)
                                     FilledButton(
                                         onPressed: busy ? null : submitPlan,
-                                        child: const Text('Plan completed')),
+                                        child: const Text('Submit plan')),
                                 ]),
                               if (canReviewPlan &&
                                   data['status'] == 'plan_completed' &&
                                   (data['revision_approval_required'] != true ||
                                       data['can_approve_revision'] == true))
                                 FilledButton(
-                                    onPressed: busy ? null : approvePlan,
+                                    onPressed: busy
+                                        ? null
+                                        : (order?['plan_versions'] as List? ??
+                                                        [])
+                                                    .isNotEmpty &&
+                                                ((order?['plan_versions']
+                                                                as List)
+                                                            .last
+                                                        as Map)['quantities'] !=
+                                                    null
+                                            ? approveCountedPlan
+                                            : approvePlan,
                                     child: Text(revisedReview
                                         ? 'Approve revised plan'
                                         : 'Approve plan')),
@@ -3317,21 +3401,20 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                       data['can_prepare_documents'] != false))
                                 FilledButton(
                                     onPressed: busy ||
-                                            !['xray', 'photograph'].every((category) => (data['documents'] as List).any((d) => d['category'] == category)) ||
-                                            !(data['documents'] as List).any((d) =>
-                                                d['category'] == 'scan' &&
-                                                (d['scan_version'] ?? 1) ==
-                                                    (data['scan_version'] ??
-                                                        1)) ||
-                                            ((data['missing_request'] as Map?)?['scan_document_ids']
-                                                    is List &&
-                                                !(data['documents'] as List)
-                                                    .any((d) => d['category'] == 'scan' && (d['scan_version'] ?? 1) == (data['scan_version'] ?? 1) && !((data['missing_request'] as Map)['scan_document_ids'] as List).contains(d['id'])))
+                                            ![
+                                              'xray',
+                                              'photograph'
+                                            ].every((category) => (data['documents'] as List).any((d) =>
+                                                d['category'] == category)) ||
+                                            !(data['documents'] as List)
+                                                .any((d) => d['category'] == 'scan' && (d['scan_version'] ?? 1) == (data['scan_version'] ?? 1)) ||
+                                            ((data['missing_request'] as Map?)?['scan_document_ids'] is List && !(data['documents'] as List).any((d) => d['category'] == 'scan' && (d['scan_version'] ?? 1) == (data['scan_version'] ?? 1) && !((data['missing_request'] as Map)['scan_document_ids'] as List).contains(d['id'])))
                                         ? null
                                         : () => action('POST', '/api/orders/${widget.orderId}/document-review/submit', {}),
                                     child: const Text('Submit for planner review')),
                               if (data['status'] == 'planner_document_review' &&
-                                  ['planning', 'admin'].contains(widget.role))
+                                  ['planning', 'admin'].contains(widget.role) &&
+                                  data['assigned_planner'] != null)
                                 FilledButton(
                                     onPressed: busy ||
                                             !(data['documents'] as List).any(
@@ -3353,8 +3436,14 @@ class _OrderDetailPageState extends State<OrderDetailPage>
 String documentLabel(String category) =>
     const {
       'scan': 'Scan Documents',
-      'plan': 'Plan Documents',
+      'plan': 'Plan',
       'xray': 'X-ray',
       'photograph': 'Photographs'
     }[category] ??
     category;
+
+String formatBatchCounts(Map? counts) {
+  if (counts == null) return 'Counts not recorded';
+  return 'Templates ${counts['templates']}  |  Upper ${counts['upper_aligners']}  |  '
+      'Lower ${counts['lower_aligners']}  |  Retainers ${counts['retainers']}';
+}

@@ -12,6 +12,7 @@ class DispatchApi extends Api {
   ];
   final clinic = {'name': 'Test clinic', 'contact': '555', 'business_address': 'Main Street'};
   bool failSubmit = true;
+  String? shippingContact;
 
   @override
   Future<void> restore() async {}
@@ -19,7 +20,13 @@ class DispatchApi extends Api {
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       [Map<String, dynamic>? data]) async {
-    final order = {'order_id': 'ORD-1', 'clinic': clinic, 'batches': batches};
+    final order = {'order_id': 'ORD-1', 'clinic': clinic, 'batches': batches,
+      if (shippingContact != null) 'shipping_contact': shippingContact};
+    if (method == 'PATCH' && path.endsWith('/shipping-address')) {
+      shippingContact = data!['contact'] as String;
+      return {'order': {...order, 'shipping_address': data['address'],
+        'shipping_contact': shippingContact}};
+    }
     if (path.endsWith('/complete')) {
       if (failSubmit) throw ApiException('Dispatch failed');
       final index = (data!['batch_number'] as int) - 1;
@@ -40,6 +47,48 @@ class DispatchApi extends Api {
 }
 
 void main() {
+  testWidgets('shipping edit saves clinic contact for this order', (tester) async {
+    final api = DispatchApi();
+    await tester.pumpWidget(MaterialApp(home: DispatchDetailsPage(
+      api: api, orderId: 'ORD-1', useWebLayout: false)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clinic contact number'), findsOneWidget);
+    await tester.enterText(find.descendant(
+      of: find.byType(AlertDialog), matching: find.byType(TextField)).at(1),
+      '9876543210');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(api.shippingContact, '9876543210');
+    expect(find.text('Call 9876543210'), findsOneWidget);
+  });
+
+  testWidgets('Counted batch requires each packed item to match', (tester) async {
+    final api = DispatchApi();
+    api.batches.first['quantities'] = {
+      'templates': 1, 'upper_aligners': 2,
+      'lower_aligners': 2, 'retainers': 0,
+    };
+    await tester.pumpWidget(MaterialApp(home: DispatchDetailsPage(
+      api: api, orderId: 'ORD-1', useWebLayout: false)));
+    await tester.pumpAndSettle();
+    final button = tester.widget<FilledButton>(find.byType(FilledButton).first);
+    expect(button.onPressed, isNull);
+    expect(find.text('Templates'), findsOneWidget);
+    final fields = find.byType(TextField);
+    expect(tester.widget<TextField>(fields.at(0)).controller!.text, isEmpty);
+    expect(find.text('Entered 0, expected 1'), findsNothing);
+    await tester.enterText(fields.at(0), '1');
+    await tester.enterText(fields.at(1), '2');
+    await tester.enterText(fields.at(2), '2');
+    await tester.enterText(fields.at(3), '0');
+    await tester.enterText(fields.at(4), 'REF-1');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(find.byType(FilledButton).first).onPressed,
+        isNotNull);
+  });
+
   testWidgets('Wide web keeps a long batch list beside a full-height packing card', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 480);

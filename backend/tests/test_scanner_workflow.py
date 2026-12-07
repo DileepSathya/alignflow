@@ -47,6 +47,36 @@ class ScannerTests(unittest.TestCase):
             fn(*args, **kwargs)
         self.assertEqual(caught.exception.status_code, code)
 
+
+    def test_assignment_required_before_document_approval(self):
+        self.doc.update(status=main.DOCUMENT_REVIEW, review_revision=1,
+                        documents=[{'id': 'scan', 'category': 'scan'}])
+        decision = main.DocumentDecision(revision=1)
+        self.assert_status(409, main.approve_documents, self.doc['order_id'], decision, user=PLANNER)
+        claimed = main.assign_order(self.doc['order_id'], user=PLANNER)['order']
+        self.assertEqual(claimed['status'], main.DOCUMENT_REVIEW)
+        self.assert_status(409, main.assign_order, self.doc['order_id'], user=PLANNER)
+        approved = main.approve_documents(self.doc['order_id'], decision, user=ADMIN)['order']
+        self.assertEqual(approved['status'], 'planning_in_progress')
+        self.assertEqual(approved['assigned_planner']['id'], PLANNER['id'])
+
+    def test_admin_assignment_survives_document_corrections(self):
+        self.doc.update(status=main.DOCUMENT_REVIEW, review_revision=1,
+                        documents=[{'id': 'scan', 'name': 'scan.stl', 'category': 'scan'},
+                                   {'id': 'xray', 'category': 'xray'},
+                                   {'id': 'photo', 'category': 'photograph'}])
+        assigned = main.admin_assign_order(self.doc['order_id'],
+            main.AdminAssignment(user_id=ADMIN['id']), admin=ADMIN)['order']
+        self.assertEqual(assigned['status'], main.DOCUMENT_REVIEW)
+        main.raise_document_issues(self.doc['order_id'],
+            main.DocumentIssues(revision=1, document_ids=['scan'], note='Replace scan'), user=PLANNER)
+        self.doc['documents'].append({'id': 'new', 'category': 'scan'})
+        reviewed = main.submit_documents(self.doc['order_id'], user=MARKETING)['order']
+        approved = main.approve_documents(self.doc['order_id'],
+            main.DocumentDecision(revision=reviewed['review_revision']), user=PLANNER)['order']
+        self.assertEqual(approved['assigned_planner']['id'], ADMIN['id'])
+        self.assertEqual(approved['status'], 'planning_in_progress')
+
     def test_review_requires_every_upload_category(self):
         self.doc['documents'] = [{'id': 'scan', 'category': 'scan'}]
         self.assert_status(409, main.submit_documents, self.doc['order_id'], user=ADMIN)
@@ -284,12 +314,13 @@ class ScannerTests(unittest.TestCase):
         self.doc['documents'] = [{'id': 'scan', 'name': 'scan.stl', 'category': 'scan'}]
         self.doc["documents"].extend([{"id": "xray", "category": "xray"}, {"id": "photo", "category": "photograph"}])
         main.submit_documents(self.doc['order_id'], user=SCANNER)
+        main.assign_order(self.doc['order_id'], user=PLANNER)
         result = main.approve_documents(self.doc['order_id'],
             main.DocumentDecision(revision=self.doc['review_revision']), user=PLANNER)['order']
-        self.assertEqual(result['status'], 'submitted')
+        self.assertEqual(result['status'], 'planning_in_progress')
         self.assertTrue(result['scanner_approved'])
-        self.assertEqual(result['history'][-1]['status'], 'submitted')
-        self.assertEqual(main.get_order(self.doc['order_id'], {'role': 'planning'})['status'], 'submitted')
+        self.assertEqual(result['history'][-1]['status'], 'planning_in_progress')
+        self.assertEqual(main.get_order(self.doc['order_id'], {'role': 'planning'})['status'], 'planning_in_progress')
 
     def test_scanner_cannot_authorize_exception(self):
         self.assert_status(403, main.update_checklist, self.doc['order_id'], 'upper_arch',
@@ -381,9 +412,10 @@ class ScannerTests(unittest.TestCase):
         self.doc["documents"].extend([{"id": "xray", "category": "xray"}, {"id": "photo", "category": "photograph"}])
         review = main.submit_documents(order_id, user=ADMIN)['order']
         self.assertEqual(review['status'], main.DOCUMENT_REVIEW)
+        main.assign_order(self.doc['order_id'], user=PLANNER)
         approved = main.approve_documents(order_id,
             main.DocumentDecision(revision=review['review_revision']), user=ADMIN)['order']
-        self.assertEqual(approved['status'], 'submitted')
+        self.assertEqual(approved['status'], 'planning_in_progress')
         self.assertTrue(approved['scanner_approved'])
         self.assertEqual(approved['planner_document_approval']['user_id'], ADMIN['id'])
 
@@ -439,7 +471,7 @@ class ScannerTests(unittest.TestCase):
 
     def test_claim_requires_approval(self):
         self.assert_status(409, main.assign_order, self.doc['order_id'], {'role': 'planning', 'id': 20, 'name': 'Planner'})
-        self.assertTrue(self.store.find_one_and_update.call_args.args[0]['scanner_approved'])
+        self.store.find_one_and_update.assert_not_called()
 
     def test_approved_checklist_is_locked(self):
         self.doc['status'] = 'submitted'
@@ -495,9 +527,10 @@ class ScannerTests(unittest.TestCase):
         self.doc['documents'].append({'id': 'corrected', 'name': 'new.stl', 'category': 'scan'})
         second = main.submit_documents(order_id, user=MARKETING)['order']
         self.assert_status(409, main.approve_documents, order_id, issue, user=PLANNER)
+        main.assign_order(self.doc['order_id'], user=PLANNER)
         result = main.approve_documents(order_id,
             main.DocumentDecision(revision=second['review_revision']), user=PLANNER)['order']
-        self.assertEqual(result['status'], 'submitted')
+        self.assertEqual(result['status'], 'planning_in_progress')
         self.assertEqual(result['planner_document_approval']['user_id'], PLANNER['id'])
         self.assertFalse(any(i['document_ids'] for i in result['checklist']))
 

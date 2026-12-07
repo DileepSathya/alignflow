@@ -822,8 +822,16 @@ class IssueInput(BaseModel):
     raised_to: IssueRecipient | None = None
 
 
+class PlanQuantitiesInput(BaseModel):
+    templates: int = Field(ge=0, strict=True)
+    upper_aligners: int = Field(ge=0, strict=True)
+    lower_aligners: int = Field(ge=0, strict=True)
+    retainers: int = Field(ge=0, strict=True)
+
+
 class StatusInput(BaseModel):
     status: str
+    quantities: PlanQuantitiesInput | None = None
     aligner_quantity: int | None = Field(None, ge=1, strict=True)
     batch_count: int | None = Field(None, ge=1, strict=True)
     batch_quantities: list[int] | None = None
@@ -840,6 +848,7 @@ class StatusInput(BaseModel):
 
 
 class BatchRequestInput(BaseModel):
+    quantities: PlanQuantitiesInput | None = None
     batch_number: int = Field(ge=2)
     quantity: int | None = Field(None, ge=1, strict=True)
 
@@ -910,7 +919,7 @@ STATUS_ROLES = {"plan_completed": "planning", "clinician_approved": "clinic_admi
                 "manufacturing_in_process": "production", "manufactured": "production",
                 "qc_approved": "planning"}
 VISIBLE_PRODUCTION_STEPS = ORDER_STEPS[4:] + ["manufacture_completed", "dispatch_completed"]  # Legacy completed orders.
-PLANNER_ASSIGNMENT_STEPS = ORDER_STEPS[:4]
+PLANNER_ASSIGNMENT_STEPS = ORDER_STEPS[:4] + ["planner_document_review", "scanner_missing"]
 QC_VISIBLE_STEPS = ["manufactured", "qc_issues", "qc_approved", "manufacture_completed", "dispatch_completed"]
 
 
@@ -1000,7 +1009,7 @@ def save_scanner_change(doc, fields, user, action, **details):
         details.update(from_status=doc["status"], to_status=fields["status"])
     updated = order_store().find_one_and_update(
         {"order_id": doc["order_id"], "status": doc["status"], "updated_at": doc["updated_at"],
-         "review_revision": doc.get("review_revision")},
+         "review_revision": doc.get("review_revision"), "assigned_planner": doc.get("assigned_planner")},
         audited_update({"$set": {**fields}, "$push": events, "$inc": {"review_revision": 1}},
                        action, user, timestamp, **details),
         return_document=ReturnDocument.AFTER)
@@ -1110,6 +1119,30 @@ def latest_plan_version(doc):
     return max((v["version"] for v in plan_versions(doc)), default=0)
 
 
+@app.put("/api/orders/{order_id}/plan-versions/{version}/quantities")
+def save_plan_quantities(order_id: str, version: int, body: PlanQuantitiesInput,
+                         user=Depends(current_user)):
+    doc = get_order(order_id, user)
+    if user["role"] not in {"planning", "admin"}:
+        raise HTTPException(403, "Only planning and admin can edit plans")
+    if doc["status"] != "planning_in_progress":
+        raise HTTPException(409, "Plan is read-only")
+    versions = plan_versions(doc)
+    if not versions or version != latest_plan_version(doc):
+        raise HTTPException(409, "Only the latest plan version can be edited")
+    versions[-1]["quantities"] = body.model_dump()
+    timestamp = now()
+    updated = order_store().find_one_and_update(
+        {"order_id": order_id, "status": doc["status"], "updated_at": doc["updated_at"],
+         "review_revision": doc.get("review_revision")},
+        audited_update({"$set": {"plan_versions": versions}, "$inc": {"review_revision": 1}},
+                       "Plan quantities saved", user, timestamp, version=version),
+        return_document=ReturnDocument.AFTER)
+    if updated is None:
+        raise HTTPException(409, "Order changed; reload and try again")
+    return {"order": public_order(updated, user)}
+
+
 @app.post("/api/orders/{order_id}/plan-versions", status_code=201)
 def create_plan_version(order_id: str, user=Depends(current_user)):
     if user["role"] not in {"planning", "admin"}:
@@ -1117,6 +1150,12 @@ def create_plan_version(order_id: str, user=Depends(current_user)):
     doc = get_order(order_id, user)
     if doc["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Order is cancelled")
+    if doc["status"] not in SCANNER_STEPS + [DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]:
+        raise HTTPException(status_code=409, detail="Plan is read-only")
+    if doc["status"] == "issue_raised" and not any(
+            issue.get("raised_to") == "planning" and issue.get("resolved_at") is None
+            for issue in doc.get("issues", [])):
+        raise HTTPException(status_code=409, detail="No open planning issue")
     versions = plan_versions(doc)
     version = latest_plan_version(doc) + 1
     timestamp = now()
@@ -1138,6 +1177,13 @@ def create_scan_version(order_id: str, user=Depends(current_user)):
     doc = get_order(order_id, user)
     if doc["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Order is cancelled")
+    if doc["status"] not in SCANNER_STEPS + [DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]:
+        raise HTTPException(status_code=409, detail="Scan is read-only")
+    if doc["status"] == "issue_raised" and not (
+            user["role"] in {"planning", "admin"} and
+            any(issue.get("raised_to") == "planning" and issue.get("resolved_at") is None
+                for issue in doc.get("issues", []))):
+        raise HTTPException(status_code=403, detail="Only planning can update scan versions for an open planning issue")
     versions = scan_versions(doc)
     version = latest_scan_version(doc) + 1
     versions.append({"version": version, "created_at": now().isoformat(),
@@ -1211,9 +1257,11 @@ def raise_document_issues(order_id: str, body: DocumentIssues, user=Depends(curr
 @app.post("/api/orders/{order_id}/document-review/approve")
 def approve_documents(order_id: str, body: DocumentDecision, user=Depends(current_user)):
     doc = planner_review_order(order_id, user, body.revision)
+    if not doc.get("assigned_planner"):
+        raise HTTPException(status_code=409, detail="Assign a planner before approving documents")
     if not scan_document_ids(doc):
         raise HTTPException(status_code=409, detail="Upload Scan Documents in the latest version before approval")
-    return save_scanner_change(doc, {"status": "submitted", "scanner_approved": True,
+    return save_scanner_change(doc, {"status": "planning_in_progress", "scanner_approved": True,
         "planner_document_approval": {"by": user["name"], "user_id": user["id"], "at": now().isoformat()}},
         user, "Approved for Planning")
 
@@ -1885,7 +1933,8 @@ def order_detail(order_id: str, user=Depends(current_user)):
 
 class DispatchInput(BaseModel):
     batch_number: int = Field(ge=1)
-    aligner_count: int = Field(ge=1)
+    aligner_count: int | None = Field(None, ge=0, strict=True)
+    packed_quantities: PlanQuantitiesInput | None = None
     reference_number: str = Field(min_length=1, max_length=100)
 
     @field_validator("reference_number")
@@ -1899,6 +1948,7 @@ class DispatchInput(BaseModel):
 
 class ShippingAddressInput(BaseModel):
     address: str = Field(min_length=1, max_length=1000)
+    contact: str | None = Field(None, min_length=1, max_length=100)
 
     @field_validator("address")
     @classmethod
@@ -1907,6 +1957,13 @@ class ShippingAddressInput(BaseModel):
         if not value:
             raise ValueError("Enter a shipping address")
         return value
+
+    @field_validator("contact")
+    @classmethod
+    def valid_contact(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("Enter a clinic contact number")
+        return value.strip() if value is not None else None
 
 
 @app.get("/api/dispatch/orders")
@@ -1980,12 +2037,14 @@ def update_shipping_address(order_id: str, body: ShippingAddressInput, user=Depe
         raise HTTPException(409, "Order is already dispatched")
     timestamp = now()
     guard = {"_id": order["_id"], "status": order["status"],
-             "shipping_address": order.get("shipping_address", {"$exists": False})}
+             "shipping_address": order.get("shipping_address", {"$exists": False}),
+             "shipping_contact": order.get("shipping_contact", {"$exists": False})}
     if batches:
         guard["batches"] = batches
     updated = order_store().find_one_and_update(guard, audited_update(
-        {"$set": {"shipping_address": body.address, "updated_at": timestamp}},
-        "Shipping address changed", user, timestamp), return_document=ReturnDocument.AFTER)
+        {"$set": {"shipping_address": body.address, "updated_at": timestamp,
+                  **({"shipping_contact": body.contact} if body.contact is not None else {})}},
+        "Shipping details changed", user, timestamp), return_document=ReturnDocument.AFTER)
     if updated is None:
         raise HTTPException(409, "Order changed; reload and try again")
     return {"order": public_order(updated, user)}
@@ -2000,16 +2059,21 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
     shipment = (batches[body.batch_number - 1] if batches and body.batch_number <= len(batches)
                 else order if not batches and body.batch_number == 1 else {})
     if shipment.get("status") == "dispatch_completed":
+        submitted_count = (body.packed_quantities.upper_aligners + body.packed_quantities.lower_aligners
+                           if body.packed_quantities else body.aligner_count)
+        submitted_packed = body.packed_quantities.model_dump() if body.packed_quantities else None
         if (shipment.get("dispatch_reference_number") != body.reference_number or
-                shipment.get("dispatched_count") != body.aligner_count):
+                shipment.get("dispatched_count") != submitted_count or
+                shipment.get("packed_quantities") != submitted_packed):
             raise HTTPException(409, "Batch is already dispatched")
         with psycopg.connect(settings.database_url) as conn:
             save_dispatches(conn, order)
         return {"order": public_order(order, user)}
     clinic = order.get("clinic") or {}
     shipping_address = order.get("shipping_address") or clinic.get("business_address")
+    shipping_contact = order.get("shipping_contact") or clinic.get("contact")
     if not str(shipping_address or "").strip() or any(
-            not str(clinic.get(field) or "").strip() for field in ("name", "contact")):
+            not str(value or "").strip() for value in (clinic.get("name"), shipping_contact)):
         raise HTTPException(422, "Complete the clinic shipping details before dispatch")
     if batches:
         if body.batch_number > len(batches) or batches[body.batch_number - 1]["status"] != "qc_approved":
@@ -2021,24 +2085,37 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
         if body.batch_number != 1 or order["status"] != "qc_approved":
             raise HTTPException(409, "Order is not QC approved")
         expected = order.get("aligner_quantity")
-    if body.aligner_count != expected:
-        raise HTTPException(422, "Aligner count must match the batch quantity")
+    expected_counts = shipment.get("quantities")
+    if expected_counts is not None:
+        if body.packed_quantities is None or body.packed_quantities.model_dump() != expected_counts:
+            raise HTTPException(422, "Packed counts must match all four batch quantities")
+        packed_count = expected_counts["upper_aligners"] + expected_counts["lower_aligners"]
+    else:
+        if body.aligner_count != expected:
+            raise HTTPException(422, "Aligner count must match the batch quantity")
+        packed_count = body.aligner_count
     timestamp = now()
     guard = {"_id": order["_id"], "status": order["status"],
-             "shipping_address": order.get("shipping_address", {"$exists": False})}
+             "shipping_address": order.get("shipping_address", {"$exists": False}),
+             "shipping_contact": order.get("shipping_contact", {"$exists": False})}
     shipping_snapshot = {"clinic_name": clinic["name"], "address": shipping_address,
-                         "contact": clinic["contact"]}
+                         "contact": shipping_contact}
     fields = {}
     if batches:
         guard["batches"] = order["batches"]
         batch = batches[body.batch_number - 1]
-        batch.update(status="dispatch_completed", dispatched_count=body.aligner_count,
+        batch.update(status="dispatch_completed", dispatched_count=packed_count,
+                     **({"packed_quantities": body.packed_quantities.model_dump()}
+                        if body.packed_quantities else {}),
                      dispatch_reference_number=body.reference_number,
                      shipping_details=shipping_snapshot,
                      dispatched_at=timestamp, dispatched_by=user["name"])
         fields["batches"] = batches
         if all(item["status"] == "dispatch_completed" for item in batches):
-            if (order.get("dispatch_mode") == "first_batch_only" and
+            if order.get("dispatch_mode") == "plan_counts":
+                fields["status"] = ("awaiting_batch_request" if any(remaining_plan_counts(order).values())
+                                    else "dispatch_completed")
+            elif (order.get("dispatch_mode") == "first_batch_only" and
                     sum(item["quantity"] for item in batches) < order.get("aligner_quantity", 0)):
                 fields["status"] = "awaiting_batch_request"
             else:
@@ -2046,7 +2123,7 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
         elif order["status"] == "qc_approved" and not any(item["status"] == "qc_approved" for item in batches):
             fields["status"] = batches[order.get("current_batch", 1) - 1]["status"]
     else:
-        fields.update(status="dispatch_completed", dispatched_count=body.aligner_count,
+        fields.update(status="dispatch_completed", dispatched_count=packed_count,
                       dispatch_reference_number=body.reference_number,
                       shipping_details=shipping_snapshot,
                       dispatched_at=timestamp, dispatched_by=user["name"])
@@ -2054,7 +2131,7 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
     updated = order_store().find_one_and_update(guard, audited_update(
         {"$set": fields, "$push": {"history": {"status": "dispatch_completed", "at": timestamp,
         "by": user["name"], "batch_number": body.batch_number}}}, "Dispatch completed", user,
-        timestamp, batch_number=body.batch_number, aligner_count=body.aligner_count,
+        timestamp, batch_number=body.batch_number, aligner_count=packed_count,
         reference_number=body.reference_number),
         return_document=ReturnDocument.AFTER)
     if updated is None:
@@ -2372,13 +2449,18 @@ def resolve_issue(order_id: str, issue_id: str, user=Depends(current_user), body
 def assign_order(order_id: str, user=Depends(current_user)):
     if user["role"] != "planning":
         raise HTTPException(status_code=403, detail="Planning team only")
+    doc = get_order(order_id, user, read_only=True)
+    if doc["status"] != DOCUMENT_REVIEW and not (
+            doc["status"] == "submitted" and doc.get("scanner_approved")):
+        raise HTTPException(status_code=409, detail="Order is unavailable for assignment")
+    next_status = DOCUMENT_REVIEW if doc["status"] == DOCUMENT_REVIEW else "planning_in_progress"
     timestamp = now()
     updated = order_store().find_one_and_update(
-        {"order_id": order_id, "status": "submitted", "assigned_planner": None, "scanner_approved": True},
-        audited_update({"$set": {"status": "planning_in_progress", "assigned_planner": {"id": user["id"], "name": user["name"]}, "assigned_at": timestamp, "assigned_by": {"id": user["id"], "name": user["name"]}},
-         "$push": {"history": {"status": "planning_in_progress", "at": timestamp, "by": user["name"]}}},
+        {"order_id": order_id, "status": doc["status"], "assigned_planner": None, "updated_at": doc.get("updated_at")},
+        audited_update({"$set": {"status": next_status, "assigned_planner": {"id": user["id"], "name": user["name"]}, "assigned_at": timestamp, "assigned_by": {"id": user["id"], "name": user["name"]}},
+         "$push": {"history": {"status": next_status, "at": timestamp, "by": user["name"]}}},
          "Planner assigned", user, timestamp, assignee=user["name"],
-         from_status="submitted", to_status="planning_in_progress"),
+         from_status=doc["status"], to_status=next_status),
         return_document=ReturnDocument.AFTER)
     if updated is None:
         raise HTTPException(status_code=409, detail="Order already assigned or unavailable")
@@ -2455,14 +2537,19 @@ def admin_assign_order(order_id: str, body: AdminAssignment, admin=Depends(admin
             assignee = cur.fetchone()
         if assignee is None or assignee["role"] != "planning":
             raise HTTPException(status_code=400, detail="Select a planning team member")
+    doc = get_order(order_id, admin)
+    if doc["status"] != DOCUMENT_REVIEW and not (
+            doc["status"] == "submitted" and doc.get("scanner_approved")):
+        raise HTTPException(status_code=409, detail="Order is unavailable for assignment")
+    next_status = DOCUMENT_REVIEW if doc["status"] == DOCUMENT_REVIEW else "planning_in_progress"
     timestamp = now()
     updated = order_store().find_one_and_update(
-        {"order_id": order_id, "status": "submitted", "assigned_planner": None, "scanner_approved": True},
-        audited_update({"$set": {"status": "planning_in_progress", "assigned_planner": {"id": assignee["id"], "name": assignee["name"]},
+        {"order_id": order_id, "status": doc["status"], "assigned_planner": None, "updated_at": doc.get("updated_at")},
+        audited_update({"$set": {"status": next_status, "assigned_planner": {"id": assignee["id"], "name": assignee["name"]},
                   "assigned_at": timestamp, "assigned_by": {"id": admin["id"], "name": admin["name"]}},
-         "$push": {"history": {"status": "planning_in_progress", "at": timestamp, "by": admin["name"]}}},
+         "$push": {"history": {"status": next_status, "at": timestamp, "by": admin["name"]}}},
          "Planner assigned", admin, timestamp, assignee=assignee["name"],
-         from_status="submitted", to_status="planning_in_progress"),
+         from_status=doc["status"], to_status=next_status),
         return_document=ReturnDocument.AFTER)
     if updated is None:
         raise HTTPException(status_code=409, detail="Order already assigned or unavailable")
@@ -2544,6 +2631,41 @@ def change_aligner_quantity(order_id: str, body: AlignerQuantityInput, user=Depe
     return {"order": public_order(updated, user)}
 
 
+def remaining_plan_counts(order, planned=None):
+    planned = planned if planned is not None else order.get("approved_plan_quantities")
+    if planned is None:
+        raise HTTPException(422, "Record and approve separate Plan counts before requesting batches")
+    remaining = dict(planned)
+    for batch in order.get("batches", []):
+        if batch.get("quantities") is None:
+            raise HTTPException(422, "Existing batches need separate counts before further allocation")
+        for name in remaining:
+            remaining[name] -= batch["quantities"][name]
+    exceeded = [name.replace("_", " ") for name, count in remaining.items() if count < 0]
+    if exceeded:
+        raise HTTPException(422, "Plan is below allocated quantities for " + ", ".join(exceeded))
+    return remaining
+
+
+def validate_batch_counts(quantities, remaining):
+    if quantities is None:
+        raise HTTPException(422, "Enter the four batch counts")
+    counts = quantities.model_dump()
+    if not any(counts.values()):
+        raise HTTPException(422, "Enter at least one item for this batch")
+    for name, count in counts.items():
+        if count > remaining[name]:
+            raise HTTPException(422, name.replace("_", " ").capitalize() + " exceeds remaining quantity")
+    return counts
+
+
+def counted_batch(counts, version, user, timestamp, status):
+    return {"quantities": counts, "plan_version": version,
+            "quantity": counts["upper_aligners"] + counts["lower_aligners"],
+            "status": status, "created_at": timestamp,
+            "created_by": {key: user.get(key) for key in ("id", "name", "role")}}
+
+
 @app.post("/api/orders/{order_id}/request-batch")
 def request_batch(order_id: str, body: BatchRequestInput, user=Depends(current_user)):
     if user["role"] not in {"marketing", "clinician", "clinic_admin", "admin"}:
@@ -2551,6 +2673,25 @@ def request_batch(order_id: str, body: BatchRequestInput, user=Depends(current_u
     order = get_order(order_id, user)
     number = body.batch_number
     batches = order.get("batches") or []
+    if order.get("dispatch_mode") == "plan_counts":
+        if (number != len(batches) + 1 or not batches or
+                batches[-1]["status"] != "dispatch_completed" or
+                any(issue.get("resolved_at") is None for issue in order.get("issues", []))):
+            raise HTTPException(409, "Batch is not ready for request")
+        counts = validate_batch_counts(body.quantities, remaining_plan_counts(order))
+        timestamp = now()
+        updated_batches = [*deepcopy(batches), counted_batch(
+            counts, order["approved_plan_version"], user, timestamp, "manufacturing_yet_to_start")]
+        updated = order_store().find_one_and_update(
+            {"order_id": order_id, "status": order["status"], "batches": batches,
+             "updated_at": order["updated_at"]},
+            audited_update({"$set": {"batches": updated_batches, "current_batch": number,
+                                      "status": "manufacturing_yet_to_start", "updated_at": timestamp}},
+                           "Batch requested", user, timestamp, batch_number=number),
+            return_document=ReturnDocument.AFTER)
+        if updated is None:
+            raise HTTPException(409, "Order changed; reload and try again")
+        return {"order": public_order(updated, user)}
     if order.get("dispatch_mode") == "first_batch_only":
         allocated = sum(batch["quantity"] for batch in batches)
         remaining = order["aligner_quantity"] - allocated
@@ -2651,7 +2792,10 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
     update_fields = {"status": target, "updated_at": timestamp}
     if target == "plan_completed" and doc["status"] == "planning_in_progress":
         update_fields["plan_completed_at"] = timestamp
-        if not order.get("batches") and not order.get("aligner_versions"):
+        current_plans = plan_versions(doc)
+        if current_plans and current_plans[-1].get("quantities") is None:
+            raise HTTPException(422, "Save counts in the latest Plan version before submitting")
+        if not current_plans and not order.get("batches") and not order.get("aligner_versions"):
             if body.aligner_quantity is None:
                 raise HTTPException(422, "Enter the required aligner quantity")
             update_fields["aligner_quantity"] = body.aligner_quantity
@@ -2664,7 +2808,24 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
         if not can_approve_revision(order, user):
             raise HTTPException(403, "Marketing or the case clinician must approve the revised plan")
         update_fields["revision_approval_required"] = False
-    if target == "clinician_approved" and order.get("batches") and order.get("pending_aligner_quantity"):
+    counted_approval = False
+    if target == "clinician_approved":
+        plans = plan_versions(order)
+        latest = plans[-1] if plans else {}
+        planned = latest.get("quantities")
+        if planned is not None:
+            counted_approval = True
+            remaining = remaining_plan_counts(order, planned)
+            update_fields.update(approved_plan_version=latest["version"],
+                                 approved_plan_quantities=deepcopy(planned), dispatch_mode="plan_counts")
+            guard["updated_at"] = order["updated_at"]
+            if not order.get("batches"):
+                counts = validate_batch_counts(body.quantities, remaining)
+                update_fields.update(current_batch=1, batches=[counted_batch(
+                    counts, latest["version"], user, timestamp, target)])
+        elif plans and not order.get("batches"):
+            raise HTTPException(422, "Record separate Plan counts before approving the first batch")
+    if target == "clinician_approved" and not counted_approval and order.get("batches") and order.get("pending_aligner_quantity"):
         if not can_approve_revision(order, user) and user["role"] not in {"clinic_admin", "admin"}:
             raise HTTPException(403, "Marketing or clinic must allocate revised batches")
         total = order["pending_aligner_quantity"]
@@ -2691,7 +2852,7 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
         guard["pending_aligner_quantity"] = total
     if target == "qc_approved" and (body.batch_number in (None, 1)):
         update_fields["first_batch_qc_approved_at"] = timestamp
-    if target == "clinician_approved" and not order.get("batches"):
+    if target == "clinician_approved" and not counted_approval and not order.get("batches"):
         total = order.get("pending_aligner_quantity") or doc.get("aligner_quantity")
         if total and not body.dispatch_mode:
             raise HTTPException(422, "Choose a dispatch method")
@@ -2726,7 +2887,7 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
                 versions[-1]["approval_status"] = "approved"
                 update_fields["aligner_versions"] = versions
     batch_transition(order, body.batch_number, target, update_fields, guard)
-    if target == "clinician_approved" and order.get("batches") and order.get("pending_aligner_quantity") and body.batch_quantities:
+    if target == "clinician_approved" and not counted_approval and order.get("batches") and order.get("pending_aligner_quantity") and body.batch_quantities:
         update_fields.update(batches=revised_batches, current_batch=1, status=target,
                              revision_approval_required=False)
     updated = order_store().find_one_and_update(guard,
@@ -2747,6 +2908,11 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
     doc = get_order(order_id, user)
     if doc["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Order is cancelled")
+    if doc["status"] == "issue_raised" and category in {"scan", "plan"} and not (
+            user["role"] in {"planning", "admin"} and
+            any(issue.get("raised_to") == "planning" and issue.get("resolved_at") is None
+                for issue in doc.get("issues", []))):
+        raise HTTPException(status_code=403, detail="Only planning can upload for an open planning issue")
     if isinstance(issue_id, str) and issue_id:
         issue = next((i for i in doc.get("issues", []) if i["id"] == issue_id), None)
         if issue is None:
@@ -2774,10 +2940,15 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
             not can_prepare_documents(doc, user) or doc["status"] not in SCANNER_STEPS):
         raise HTTPException(status_code=403, detail="Uploads require an editable case and a document preparer")
     is_scan = bool(checklist_id or category == "scan")
+    if is_scan and doc["status"] not in SCANNER_STEPS + [
+            DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]:
+        raise HTTPException(status_code=409, detail="Scan is read-only")
     target_plan_version = latest_plan_version(doc)
     if category == "plan":
         if user["role"] not in {"planning", "admin"}:
             raise HTTPException(status_code=403, detail="Only planning and admin can upload plan documents")
+        if doc["status"] not in SCANNER_STEPS + [DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]:
+            raise HTTPException(status_code=409, detail="Plan is read-only")
         if not target_plan_version:
             raise HTTPException(status_code=409, detail="Create a plan version before uploading documents")
         if not isinstance(plan_version, int) or plan_version != target_plan_version:
@@ -2904,6 +3075,9 @@ def delete_order_document(order_id: str, document_id: str, user=Depends(current_
         raise HTTPException(status_code=404, detail="Document not found")
     if document_category(meta, checklist_document_ids(doc)) == "plan" and user["role"] not in {"planning", "admin"}:
         raise HTTPException(status_code=403, detail="Only planning and admin can delete plan documents")
+    if document_category(meta, checklist_document_ids(doc)) == "plan" and doc["status"] not in (
+            SCANNER_STEPS + [DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]):
+        raise HTTPException(status_code=409, detail="Plan is read-only")
     if (document_category(meta, checklist_document_ids(doc)) == "plan" and
             meta.get("plan_version", 1) != latest_plan_version(doc)):
         raise HTTPException(status_code=409, detail="Historical plan versions are read-only")
