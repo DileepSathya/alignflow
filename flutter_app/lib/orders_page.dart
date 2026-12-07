@@ -1511,7 +1511,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     });
   }
 
-  Future<void> addFiles(String category) async {
+  Future<void> addFiles(String category, {bool video = false}) async {
     setState(() {
       busy = true;
       error = null;
@@ -1520,7 +1520,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     try {
       final selection = await FilePicker.pickFiles(
           type: FileType.custom,
-          allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'stl']);
+          allowedExtensions: video
+              ? ['mp4', 'mov', 'webm']
+              : ['pdf', 'jpg', 'jpeg', 'png', 'stl']);
       for (final file in selection) {
         if (!mounted) return;
         await widget.api.uploadOrderFile(widget.orderId, file,
@@ -2272,17 +2274,24 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         data['can_prepare_documents'] == true) &&
                     ['scanner_review', 'scanner_missing']
                         .contains(data['status'])))
-          OutlinedButton.icon(
-            onPressed: busy
-                ? null
-                : () async {
-                    final upload = addFiles(category);
-                    rebuildMobilePage?.call();
-                    await upload;
-                    rebuildMobilePage?.call();
-                  },
-            icon: const Icon(Icons.upload_file),
-            label: const Text('Upload documents'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final video in [false, if (category == 'plan') true])
+                OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final upload = addFiles(category, video: video);
+                          rebuildMobilePage?.call();
+                          await upload;
+                          rebuildMobilePage?.call();
+                        },
+                  icon: Icon(video ? Icons.video_file_outlined : Icons.upload_file),
+                  label: Text(video ? 'Upload video' : 'Upload documents'),
+                ),
+            ],
           ),
       ],
     );

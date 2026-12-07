@@ -2979,7 +2979,14 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
         raise HTTPException(status_code=409, detail="Only the latest scan version accepts uploads; reload the case")
     allowed = {"application/pdf", "image/jpeg", "image/png", "model/stl", "application/sla", "application/octet-stream"}
     filename = (file.filename or "file").split("/")[-1].split("\\")[-1][:200]
-    if file.content_type not in allowed or not filename.lower().endswith((".pdf", ".jpg", ".jpeg", ".png", ".stl")):
+    video_types = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
+    video_type = video_types.get(Path(filename).suffix.lower()) if category == "plan" else None
+    if video_type:
+        if file.content_type not in {video_type, "application/octet-stream"}:
+            raise HTTPException(status_code=400, detail="File type does not match the video extension")
+    elif file.content_type not in allowed or not filename.lower().endswith((".pdf", ".jpg", ".jpeg", ".png", ".stl")):
+        if category == "plan":
+            raise HTTPException(status_code=400, detail="Use PDF, JPG, PNG, STL, MP4, MOV, or WebM")
         raise HTTPException(status_code=400, detail="Use PDF, JPG, PNG, or STL")
     if category in {"xray", "photograph"} and filename.lower().endswith(".stl"):
         raise HTTPException(status_code=400, detail="Use PDF, JPG, or PNG for X-ray and Photographs")
@@ -2988,7 +2995,7 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
     except ValueError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     meta = {"id": str(ObjectId()), "storage_key": key, "name": filename,
-            "size": size, "sha256": checksum, "content_type": file.content_type,
+            "size": size, "sha256": checksum, "content_type": video_type or file.content_type,
             "at": now(), "by": user["name"], "role": user["role"], "checklist_id": checklist_id}
     if checklist_id or category:
         meta["category"] = "scan" if checklist_id else category

@@ -103,6 +103,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Plan (0)'));
       await tester.pumpAndSettle();
+      expect(find.widgetWithText(OutlinedButton, 'Upload video'), findsOneWidget);
       final fields = find.descendant(
           of: find.byType(PlanCounts), matching: find.byType(TextFormField));
       for (var i = 0; i < 4; i++) {

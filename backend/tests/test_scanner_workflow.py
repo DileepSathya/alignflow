@@ -382,6 +382,27 @@ class ScannerTests(unittest.TestCase):
         self.assert_status(422, main.update_checklist, order_id, 'upper_arch',
                            main.ChecklistInput(document_ids=[document['id']]), user=ADMIN)
 
+    def test_planner_can_attach_video_only_as_a_plan_document(self):
+        order_id = self.doc['order_id']
+        self.doc.update(status='submitted', scanner_approved=True)
+        self.store.update_one.side_effect = lambda guard, change: SimpleNamespace(
+            matched_count=int(self.update(guard, change) is not None))
+        main.create_plan_version(order_id, user=PLANNER)
+        with tempfile.TemporaryDirectory() as directory, patch.object(main.settings, 'data_dir', Path(directory)):
+            for filename, mime in [('preview.MP4', 'video/mp4'), ('preview.mov', 'video/quicktime'),
+                                   ('preview.webm', 'video/webm')]:
+                with self.subTest(filename=filename):
+                    upload = UploadFile(filename=filename, file=io.BytesIO(b'preview'),
+                                        headers=Headers({'content-type': 'application/octet-stream'}))
+                    with self.assertRaises(main.HTTPException) as error:
+                        asyncio.run(main.upload_order_document(order_id, upload, user=PLANNER, category='scan'))
+                    self.assertEqual(error.exception.status_code, 400)
+                    result = asyncio.run(main.upload_order_document(
+                        order_id, upload, user=PLANNER, category='plan', plan_version=1))
+                    video = result['order']['documents'][-1]
+                    self.assertEqual((video['category'], video['plan_version'], video['content_type']),
+                                     ('plan', 1, mime))
+
     def test_admin_can_classify_an_unlinked_legacy_document(self):
         order_id = self.doc['order_id']
         self.doc['documents'] = [{'id': 'legacy', 'name': 'legacy.pdf'},
