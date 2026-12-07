@@ -7,6 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _PlanApi extends Api {
+  _PlanApi({this.openIssue = false, this.versionAfterIssue = true});
+  final bool openIssue;
+  final bool versionAfterIssue;
   final saving = Completer<void>();
   Map<String, dynamic>? counts;
   bool submitted = false;
@@ -16,7 +19,7 @@ class _PlanApi extends Api {
       [Map<String, dynamic>? data]) async {
     if (path.endsWith('/planners')) return {'users': []};
     if (method == 'PUT') {
-      expect(path, '/api/orders/ORD-1/plan-versions/1/quantities');
+      expect(path, '/api/orders/ORD-1/plan-versions/${openIssue ? 2 : 1}/quantities');
       counts = data;
       await saving.future;
     } else if (method == 'POST') {
@@ -30,14 +33,25 @@ class _PlanApi extends Api {
         'clinic': {},
         'history': [],
         'comments': [],
-        'issues': [],
+        'issues': [
+          if (openIssue)
+            {'id': 'issue-1', 'number': 1, 'text': 'Revise plan',
+             'by': 'Reviewer', 'raised_to': 'planning',
+             'resolved_at': null, 'at': '2026-12-07T10:00:00Z',
+             'replies': []}
+        ],
         'documents': [],
-        'status': submitted ? 'plan_completed' : 'planning_in_progress',
+        'status': submitted ? 'plan_completed' : openIssue ? 'issue_raised' : 'planning_in_progress',
         'assigned_planner': {'id': 1, 'name': 'Planner'},
         'planner_assignment_open': true,
-        'plan_version': 1,
+        'plan_version': openIssue ? 2 : 1,
         'plan_versions': [
-          {'version': 1, 'quantities': counts}
+          if (openIssue) {'version': 1, 'created_at': '2026-12-07T09:00:00Z'},
+          {'version': openIssue ? 2 : 1,
+           'created_at': openIssue
+               ? versionAfterIssue ? '2026-12-07T10:01:00Z' : '2026-12-07T09:59:00Z'
+               : '2026-12-07T09:00:00Z',
+           'quantities': counts}
         ],
       },
     };
@@ -45,6 +59,34 @@ class _PlanApi extends Api {
 }
 
 void main() {
+  for (final versionAfterIssue in [true, false]) {
+    testWidgets('Open planning issue counts editable in new version = $versionAfterIssue',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 2600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final api = _PlanApi(openIssue: true, versionAfterIssue: versionAfterIssue);
+      await tester.pumpWidget(MaterialApp(home: OrderDetailPage(
+        api: api, orderId: 'ORD-1', role: 'planning', userId: 1,
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Plan (0)'));
+      await tester.pumpAndSettle();
+      final field = tester.widget<EditableText>(find.descendant(
+        of: find.byType(PlanCounts), matching: find.byType(EditableText)).first);
+      expect(field.readOnly, !versionAfterIssue);
+      if (versionAfterIssue) {
+        final fields = find.descendant(of: find.byType(PlanCounts),
+            matching: find.byType(TextFormField));
+        for (var i = 0; i < 4; i++) {
+          await tester.enterText(fields.at(i), i.toString());
+        }
+        await tester.pump(const Duration(seconds: 1));
+        expect(api.counts, isNotNull);
+        api.saving.complete();
+        await tester.pumpAndSettle();
+      }
+    });
+  }
   for (final immediate in [true, false]) {
     testWidgets('Plan autosave with immediate submit = $immediate',
         (tester) async {

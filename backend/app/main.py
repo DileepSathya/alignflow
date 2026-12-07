@@ -1119,17 +1119,38 @@ def latest_plan_version(doc):
     return max((v["version"] for v in plan_versions(doc)), default=0)
 
 
+def plan_version_for_open_issue(doc, version):
+    created_at = version.get("created_at")
+    if isinstance(created_at, str):
+        created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    if created_at and created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    for issue in doc.get("issues", []):
+        if issue.get("raised_to") != "planning" or issue.get("resolved_at") is not None:
+            continue
+        raised_at = issue.get("at")
+        if isinstance(raised_at, str):
+            raised_at = datetime.fromisoformat(raised_at.replace("Z", "+00:00"))
+        if raised_at and raised_at.tzinfo is None:
+            raised_at = raised_at.replace(tzinfo=timezone.utc)
+        if created_at and raised_at and created_at >= raised_at:
+            return True
+    return False
+
+
 @app.put("/api/orders/{order_id}/plan-versions/{version}/quantities")
 def save_plan_quantities(order_id: str, version: int, body: PlanQuantitiesInput,
                          user=Depends(current_user)):
     doc = get_order(order_id, user)
     if user["role"] not in {"planning", "admin"}:
         raise HTTPException(403, "Only planning and admin can edit plans")
-    if doc["status"] != "planning_in_progress":
-        raise HTTPException(409, "Plan is read-only")
     versions = plan_versions(doc)
     if not versions or version != latest_plan_version(doc):
         raise HTTPException(409, "Only the latest plan version can be edited")
+    if doc["status"] != "planning_in_progress" and not (
+            doc["status"] == "issue_raised" and
+            plan_version_for_open_issue(doc, versions[-1])):
+        raise HTTPException(409, "Plan is read-only")
     versions[-1]["quantities"] = body.model_dump()
     timestamp = now()
     updated = order_store().find_one_and_update(

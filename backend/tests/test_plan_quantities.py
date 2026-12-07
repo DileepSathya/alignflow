@@ -1,4 +1,5 @@
 import unittest
+from datetime import timedelta
 
 from fastapi import HTTPException
 from app import main
@@ -49,6 +50,24 @@ class PlanQuantitiesTests(unittest.TestCase):
             main.save_plan_quantities(self.doc["order_id"], 1, counts, PLANNER)
         self.assertEqual(caught.exception.status_code, 409)
         self.assertNotIn("quantities", self.doc["plan_versions"][0])
+
+    def test_open_planning_issue_allows_counts_only_in_new_version(self):
+        raised_at = main.now()
+        self.doc.update(status="issue_raised", issues=[{
+            "raised_to": "planning", "resolved_at": None, "at": raised_at,
+        }], plan_versions=[{
+            "version": 1, "created_at": (raised_at - timedelta(minutes=1)).isoformat(),
+        }])
+        counts = main.PlanQuantitiesInput(templates=1, upper_aligners=2,
+                                         lower_aligners=2, retainers=0)
+        with self.assertRaises(HTTPException) as caught:
+            main.save_plan_quantities(self.doc["order_id"], 1, counts, PLANNER)
+        self.assertEqual(caught.exception.status_code, 409)
+        self.doc["plan_versions"].append({
+            "version": 2, "created_at": (raised_at + timedelta(seconds=1)).isoformat(),
+        })
+        main.save_plan_quantities(self.doc["order_id"], 2, counts, PLANNER)
+        self.assertEqual(self.doc["plan_versions"][-1]["quantities"], counts.model_dump())
 
     def test_first_batch_and_next_request_track_separate_remaining_counts(self):
         planned = dict(templates=2, upper_aligners=3, lower_aligners=2, retainers=1)

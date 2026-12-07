@@ -2118,6 +2118,20 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final planningIssueOpen = data['status'] == 'issue_raised' &&
         (data['issues'] as List? ?? []).any((issue) =>
             issue['raised_to'] == 'planning' && issue['resolved_at'] == null);
+    final selectedVersion = versions.firstWhere(
+        (version) => version['version'] == selected,
+        orElse: () => <String, dynamic>{});
+    final versionCreatedAt =
+        DateTime.tryParse(selectedVersion['created_at']?.toString() ?? '');
+    final versionForPlanningIssue = planningIssueOpen &&
+        versionCreatedAt != null &&
+        (data['issues'] as List? ?? []).any((issue) {
+          final raisedAt = DateTime.tryParse(issue['at']?.toString() ?? '');
+          return issue['raised_to'] == 'planning' &&
+              issue['resolved_at'] == null &&
+              raisedAt != null &&
+              !versionCreatedAt.isBefore(raisedAt);
+        });
     final canEditVersioned = !workflowReadOnly &&
         (data['status'] != 'issue_raised' ||
             planningIssueOpen &&
@@ -2231,7 +2245,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                   : versions.firstWhere(
                   (v) => v['version'] == selected)['quantities'] as Map?,
               editable: !workflowReadOnly &&
-                  data['status'] == 'planning_in_progress' &&
+                  (data['status'] == 'planning_in_progress' ||
+                      versionForPlanningIssue) &&
                   selected == latest &&
                   ['planning', 'admin'].contains(widget.role),
               busy: busy,
