@@ -371,7 +371,7 @@ class _MarketingPageState extends State<MarketingPage> {
                                                         title: Text(visible[i]
                                                                 ['clinic_name']
                                                             as String),
-                                                        subtitle: Text('${visible[i]['contact_number']} • ${visible[i]['business_address']}'),
+                                                        subtitle: Text('${visible[i]['contact_number'] ?? ''} • ${visible[i]['business_address']} • ${visible[i]['city'] ?? ''} • ${visible[i]['state'] ?? ''}'),
                                                         children: [
                                                       _clinicianDetails(visible[
                                                                       i]
@@ -494,14 +494,14 @@ class _ClinicRowState extends State<ClinicRow> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(widget.clinic['contact_number'] as String),
+                            Text(widget.clinic['contact_number'] as String? ?? ''),
                             if (widget.clinic['email'] != null)
                               Text(widget.clinic['email'] as String,
                                   style: const TextStyle(
                                       fontSize: 11, color: Colors.grey)),
                           ])),
                   Expanded(
-                      flex: 2, child: Text(widget.clinic['business_address'] as String)),
+                      flex: 2, child: Text([widget.clinic['business_address'], widget.clinic['city'], widget.clinic['state']].whereType<String>().where((value) => value.isNotEmpty).join(', '))),
                   SizedBox(
                       width: 140,
                       child: hovered
@@ -544,6 +544,7 @@ Widget _clinicianDetails(List clinicians) => Padding(
                     Text(person['name']?.toString() ?? '—',
                         style: const TextStyle(fontWeight: FontWeight.w600)),
                     Text(person['mobile_number']?.toString() ?? '—'),
+                    Text(person['clinical_role']?.toString() ?? 'doctor'),
                     if (person['email'] != null)
                       Text(person['email'].toString()),
                   ]),
@@ -567,7 +568,7 @@ class _ClinicianFields {
   final name = TextEditingController();
   final mobile = TextEditingController();
   final email = TextEditingController();
-  final role = TextEditingController(text: 'doctor');
+  final role = TextEditingController();
 
   _ClinicianFields([Map<String, dynamic>? value])
       : hasLogin = value?['account_id'] != null,
@@ -575,7 +576,7 @@ class _ClinicianFields {
     name.text = value?['name'] as String? ?? '';
     mobile.text = value?['mobile_number'] as String? ?? '';
     email.text = value?['email'] as String? ?? '';
-    role.text = value?['clinical_role'] as String? ?? 'doctor';
+    role.text = value == null ? '' : value['clinical_role'] as String? ?? 'doctor';
   }
 
   Map<String, dynamic> toJson() => {
@@ -600,9 +601,7 @@ class _ClinicianFields {
 
 class _ClinicDialogState extends State<ClinicDialog> {
   bool get needsAdmin =>
-      widget.clinic == null ||
-      !(((widget.clinic?['clinicians'] as List?) ?? [])
-          .any((c) => c['account_role'] == 'clinic_admin'));
+      widget.clinic == null || widget.clinic?['admin_id'] == null;
   late final List<_ClinicianFields> clinicians =
       ((widget.clinic?['clinicians'] as List?) ?? [])
           .map((value) => _ClinicianFields(value as Map<String, dynamic>))
@@ -617,8 +616,12 @@ class _ClinicDialogState extends State<ClinicDialog> {
       text: widget.clinic?['contact_number'] as String? ?? '');
   late final email =
       TextEditingController(text: widget.clinic?['email'] as String? ?? '');
-  late final businessAddress =
-      TextEditingController(text: widget.clinic?['business_address'] as String? ?? '');
+  late final businessAddress = TextEditingController(
+      text: widget.clinic?['business_address'] as String? ?? '');
+  late final state =
+      TextEditingController(text: widget.clinic?['state'] as String? ?? '');
+  late final city =
+      TextEditingController(text: widget.clinic?['city'] as String? ?? '');
   final adminUsername = TextEditingController();
   final adminPassword = TextEditingController();
   bool saving = false;
@@ -630,6 +633,8 @@ class _ClinicDialogState extends State<ClinicDialog> {
     contact.dispose();
     email.dispose();
     businessAddress.dispose();
+    state.dispose();
+    city.dispose();
     adminUsername.dispose();
     adminPassword.dispose();
     for (final clinician in clinicians) {
@@ -643,21 +648,25 @@ class _ClinicDialogState extends State<ClinicDialog> {
       setState(() => error = 'Add a clinic admin doctor.');
       return;
     }
-    if (needsAdmin && adminUsername.text.trim().isEmpty) {
-      setState(() => error = 'Enter a clinic admin username.');
+    if (needsAdmin &&
+        !RegExp(r'^[A-Za-z0-9._-]{2,30}$')
+            .hasMatch(adminUsername.text.trim())) {
+      setState(() => error =
+          'Use 2-30 letters, digits, dots, underscores or hyphens for the admin username.');
       return;
     }
-    if (needsAdmin && adminPassword.text.length < 8) {
+    if (needsAdmin && (adminPassword.text.trim().isEmpty || adminPassword.text.length < 8)) {
       setState(() =>
           error = 'Clinic admin password must have at least 8 characters.');
       return;
     }
-    if (needsAdmin && clinicians.first.email.text.trim().isEmpty) {
-      setState(() => error = 'Enter the clinic admin doctor email.');
+    if ([name, businessAddress].any((c) => c.text.trim().isEmpty)) {
+      setState(() => error = 'Complete all required fields.');
       return;
     }
-    if ([name, contact, businessAddress].any((c) => c.text.trim().isEmpty)) {
-      setState(() => error = 'Complete all required fields.');
+    if (widget.clinic == null &&
+        [state, city].any((c) => c.text.trim().isEmpty)) {
+      setState(() => error = 'Enter the state and city.');
       return;
     }
     if (email.text.trim().isNotEmpty &&
@@ -667,15 +676,13 @@ class _ClinicDialogState extends State<ClinicDialog> {
     }
     for (final clinician in clinicians) {
       if (clinician.name.text.trim().isEmpty ||
-          clinician.mobile.text.trim().isEmpty) {
-        setState(
-            () => error = 'Complete each doctor name and mobile number.');
+          clinician.role.text.trim().isEmpty) {
+        setState(() => error = 'Complete each doctor name and designation.');
         return;
       }
       if (!clinician.hasLogin &&
           !(needsAdmin && clinician == clinicians.first) &&
-          (clinician.id == null ||
-              clinician.username.text.isNotEmpty ||
+          (clinician.username.text.isNotEmpty ||
               clinician.password.text.isNotEmpty) &&
           (clinician.username.text.trim().isEmpty ||
               clinician.password.text.length < 8)) {
@@ -705,6 +712,8 @@ class _ClinicDialogState extends State<ClinicDialog> {
             'contact_number': contact.text.trim(),
             'email': email.text.trim(),
             'business_address': businessAddress.text.trim(),
+            'state': state.text.trim(),
+            'city': city.text.trim(),
             'clinicians':
                 clinicians.map((clinician) => clinician.toJson()).toList(),
             if (needsAdmin) 'admin_username': adminUsername.text.trim(),
@@ -728,9 +737,6 @@ class _ClinicDialogState extends State<ClinicDialog> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                  const Text(
-                      'Save a clinic so it can be picked when uploading orders.'),
-                  const SizedBox(height: 18),
                   TextField(
                       controller: name,
                       decoration:
@@ -739,22 +745,28 @@ class _ClinicDialogState extends State<ClinicDialog> {
                   TextField(
                       controller: contact,
                       keyboardType: TextInputType.phone,
-                      decoration:
-                          const InputDecoration(labelText: 'Contact number')),
+                      decoration: const InputDecoration(
+                          labelText: 'Clinic contact number (optional)')),
                   const SizedBox(height: 12),
                   TextField(
                       controller: email,
                       keyboardType: TextInputType.emailAddress,
-                      decoration:
-                          const InputDecoration(labelText: 'Email (optional)')),
+                      decoration: const InputDecoration(
+                          labelText: 'Clinic email (optional)')),
                   const SizedBox(height: 12),
                   TextField(
                       controller: businessAddress,
                       decoration:
-                          const InputDecoration(labelText: 'Business address')),
+                          const InputDecoration(labelText: 'Clinic address')),
                   const SizedBox(height: 18),
-                  Text('Doctors',
-                      style: Theme.of(context).textTheme.titleMedium),
+                  TextField(
+                      controller: state,
+                      decoration: const InputDecoration(labelText: 'State')),
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: city,
+                      decoration: const InputDecoration(labelText: 'City')),
+                  const SizedBox(height: 12),
                   if (needsAdmin) ...[
                     TextField(
                         controller: adminUsername,
@@ -765,7 +777,6 @@ class _ClinicDialogState extends State<ClinicDialog> {
                         obscureText: true,
                         decoration: const InputDecoration(
                             labelText: 'Clinic admin password')),
-                    const Text('The first doctor is the clinic admin.'),
                   ],
                   for (final clinician in clinicians) ...[
                     const SizedBox(height: 12),
@@ -773,41 +784,40 @@ class _ClinicDialogState extends State<ClinicDialog> {
                       Expanded(
                           child: TextField(
                               controller: clinician.name,
-                              decoration:
-                                  const InputDecoration(labelText: 'Name'))),
-                      IconButton(
-                          tooltip: 'Remove doctor',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: clinician.hasLogin ||
-                                  (needsAdmin && clinician == clinicians.first)
-                              ? null
-                              : () => setState(() {
-                                    clinicians.remove(clinician);
-                                    clinician.dispose();
-                                  }))
+                              decoration: const InputDecoration(
+                                  labelText: 'Doctor name'))),
+                      if (!(needsAdmin && clinician == clinicians.first))
+                        IconButton(
+                            tooltip: 'Remove doctor',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: saving || clinician.hasLogin ||
+                                    (needsAdmin &&
+                                        clinician == clinicians.first)
+                                ? null
+                                : () => setState(() {
+                                      clinicians.remove(clinician);
+                                      clinician.dispose();
+                                    }))
                     ]),
                     const SizedBox(height: 8),
                     TextField(
                         controller: clinician.mobile,
                         keyboardType: TextInputType.phone,
-                        decoration:
-                            const InputDecoration(labelText: 'Mobile number')),
+                        decoration: const InputDecoration(
+                            labelText: 'Doctor contact number (optional)')),
                     const SizedBox(height: 8),
                     TextField(
                         controller: clinician.email,
                         keyboardType: TextInputType.emailAddress,
-                        decoration: InputDecoration(
-                            labelText:
-                                needsAdmin && clinician == clinicians.first
-                                    ? 'Email (required for clinic admin)'
-                                    : 'Email (optional)')),
-                    if (!clinician.hasLogin &&
+                        decoration: const InputDecoration(
+                            labelText: 'Doctor email (optional)')),
+                    if (widget.clinic != null && !clinician.hasLogin &&
                         !(needsAdmin && clinician == clinicians.first)) ...[
                       TextField(
                           controller: clinician.username,
                           decoration: InputDecoration(
                               labelText: clinician.id == null
-                                  ? 'Username'
+                                  ? 'Username (optional login)'
                                   : 'Username (to enable login)')),
                       TextField(
                           controller: clinician.password,
@@ -817,14 +827,14 @@ class _ClinicDialogState extends State<ClinicDialog> {
                     ],
                     TextField(
                         controller: clinician.role,
-                        decoration:
-                            const InputDecoration(labelText: 'Clinical role')),
+                        decoration: const InputDecoration(
+                            labelText: 'Doctor designation')),
                   ],
                   TextButton.icon(
-                      onPressed: () =>
-                          setState(() => clinicians.add(_ClinicianFields())),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add doctor')),
+                        onPressed: saving ? null : () =>
+                            setState(() => clinicians.add(_ClinicianFields())),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Add doctor')),
                   if (error != null)
                     Padding(
                         padding: const EdgeInsets.only(top: 12),

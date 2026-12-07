@@ -37,7 +37,7 @@ For a shared or production deployment, run an authenticated MongoDB service and 
 
 `clinics.admin_id` references `clinicians.clinician_id`. The composite foreign key also verifies that the designated doctor belongs to the clinic. The doctor uses `clinicians.account_id` to link to the login in `users`. Creation sets the pointer within the registration transaction. Staff can reassign an existing doctor with a login through `PUT /api/clinics/{clinic_id}/admin` with `{"clinician_id": 123}`. Reassignment updates login roles and invalidates clinic sessions.
 
-State and city are nullable for historical records. The API accepts and saves both fields. Required location entry will be introduced with the separate Add clinic form update. Clinic and doctor contact numbers and emails are optional in storage and the API.
+State and city are nullable for historical records. The API accepts and saves both fields. Both staff creation and public registration require state and city. Historical clinics can be edited with missing location values. Clinic and doctor contact numbers and emails are optional in storage and the API.
 
 The nine SQL tables are `clinics`, `clinicians`, `users`, `sessions`, `patients`, `patient_orders`, `dispatches`, `dispatch_charges`, and `payments`. Billing is per dispatch, with a separate receipt row for each instalment. Amounts use `NUMERIC(14,2)`. Balance is the charge minus `COALESCE(SUM(payments.received_amount), 0)`. Quantities for templates, upper aligners, lower aligners, and retainers are separate nullable columns. Unknown historical values remain null.
 

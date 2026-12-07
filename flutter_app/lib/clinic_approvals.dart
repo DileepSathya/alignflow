@@ -84,7 +84,9 @@ class _ClinicApprovalsState extends State<ClinicApprovals> {
                       'Clinic name': clinic['clinic_name'],
                       'Contact number': clinic['contact_number'],
                       'Clinic email': clinic['email'],
-                      'Business address': clinic['business_address'],
+                      'Clinic address': clinic['business_address'],
+                      'State': clinic['state'],
+                      'City': clinic['city'],
                     }.entries)
                       ListTile(
                           title: Text(field.key),
@@ -95,7 +97,9 @@ class _ClinicApprovalsState extends State<ClinicApprovals> {
                         'Doctor name': person['name'],
                         'Doctor mobile': person['mobile_number'],
                         'Doctor email': person['email'],
-                        'Clinical role': person['clinical_role'],
+                        'Doctor designation': person['clinical_role'],
+                        if (person['clinician_id'] == clinic['admin_id'])
+                          'Clinic admin': person['name'],
                         'Username': person['username'],
                       }.entries)
                         ListTile(
@@ -137,7 +141,7 @@ class _ClinicApprovalsState extends State<ClinicApprovals> {
                   onTap: () => viewClinic(item['id'] as int),
                   title: Text(item['clinic_name'].toString()),
                   subtitle: Text(
-                      '${item['business_address']} · ${item['email']} · ${item['contact_number']}\n${item['approval_status'] ?? 'approved'}'),
+                      '${item['business_address'] ?? ''} · ${item['city'] ?? ''} · ${item['state'] ?? ''} · ${item['email'] ?? ''} · ${item['contact_number'] ?? ''}\n${item['approval_status'] ?? 'approved'}'),
                   isThreeLine: true,
                   trailing: item['signup_source'] == 'self' &&
                           item['approval_status'] == 'pending'

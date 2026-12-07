@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import secrets
 import hashlib
 import hmac
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -176,21 +177,6 @@ class LoginInput(BaseModel):
     password: str
 
 
-class ClinicSignup(BaseModel):
-    clinic_name: str = Field(min_length=1)
-    contact_number: str | None = None
-    email: str | None = None
-    business_address: str = Field(min_length=1)
-    state: str | None = None
-    city: str | None = None
-    clinician_name: str = Field(min_length=1)
-    clinician_mobile: str | None = None
-    clinician_email: str | None = None
-    clinical_role: str = Field(min_length=1)
-    username: str = Field(pattern=r'^[A-Za-z0-9._-]{2,30}$')
-    password: str = Field(min_length=8)
-
-
 class UserInput(BaseModel):
     name: str = Field(min_length=1)
     username: str = Field(pattern=r"^[A-Za-z0-9._-]{2,30}$")
@@ -226,7 +212,12 @@ class ClinicianInput(BaseModel):
     email: str | None = None
     clinical_role: str = 'doctor'
 
-    @field_validator("name")
+    @field_validator('mobile_number', mode='before')
+    @classmethod
+    def optional_phone(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @field_validator("name", "clinical_role")
     @classmethod
     def required_text(cls, value: str) -> str:
         value = value.strip()
@@ -238,9 +229,47 @@ class ClinicianInput(BaseModel):
     @classmethod
     def optional_email(cls, value: str | None) -> str | None:
         value = value.strip() if value else None
-        if value and ("@" not in value or "." not in value.split("@")[-1]):
+        if value and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', value):
             raise ValueError("Enter a valid email address")
         return value or None
+
+
+class ClinicSignup(BaseModel):
+    clinic_name: str = Field(min_length=1)
+    contact_number: str | None = None
+    email: str | None = None
+    business_address: str = Field(min_length=1)
+    state: str = Field(min_length=1)
+    city: str = Field(min_length=1)
+    clinician_name: str = Field(min_length=1)
+    clinician_mobile: str | None = None
+    clinician_email: str | None = None
+    clinical_role: str = Field(min_length=1)
+    username: str = Field(pattern=r'^[A-Za-z0-9._-]{2,30}$')
+    password: str = Field(min_length=8)
+    additional_clinicians: list[ClinicianInput] = Field(default_factory=list)
+
+    @field_validator('password')
+    @classmethod
+    def nonblank_password(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError('This field is required')
+        return value
+
+    @field_validator('clinic_name', 'business_address', 'state', 'city',
+                     'clinician_name', 'clinical_role', 'username', mode='before')
+    @classmethod
+    def required_text(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError('This field is required')
+        return value
+
+    @field_validator('contact_number', 'email', 'clinician_mobile', 'clinician_email', mode='before')
+    @classmethod
+    def optional_text(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
 
 
 class ClinicInput(BaseModel):
@@ -254,6 +283,11 @@ class ClinicInput(BaseModel):
     admin_username: str | None = None
     admin_password: str | None = None
 
+    @field_validator('state', 'city', 'contact_number', 'admin_username', mode='before')
+    @classmethod
+    def optional_text(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
     @field_validator("clinic_name", "business_address")
     @classmethod
     def required_text(cls, value: str) -> str:
@@ -266,7 +300,7 @@ class ClinicInput(BaseModel):
     @classmethod
     def optional_email(cls, value: str | None) -> str | None:
         value = value.strip() if value else None
-        if value and ("@" not in value or "." not in value.split("@")[-1]):
+        if value and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', value):
             raise ValueError("Enter a valid email address")
         return value or None
 
@@ -334,8 +368,9 @@ def clinic_manager(user=Depends(current_user)) -> dict:
 
 @app.post('/api/clinic-signup', status_code=201)
 def clinic_signup(body: ClinicSignup, conn=Depends(connection)):
-    if any(value and ('@' not in value or '.' not in value.split('@')[-1]) for value in (body.email, body.clinician_email)):
-        raise HTTPException(status_code=400, detail='Valid email addresses are required')
+    if any(value and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', value)
+           for value in (body.email, body.clinician_email)):
+        raise HTTPException(status_code=400, detail='Enter valid email addresses when supplied')
     with conn.cursor() as cur:
         cur.execute('SELECT 1 FROM users WHERE lower(username)=lower(%s)', (body.username.strip(),))
         if cur.fetchone():
@@ -345,8 +380,14 @@ def clinic_signup(body: ClinicSignup, conn=Depends(connection)):
         cur.execute("UPDATE clinics SET state=%s, city=%s WHERE id=%s", (body.state, body.city, clinic_id))
         cur.execute("INSERT INTO users (username,password,name,role,clinic_id) VALUES (%s,%s,%s,'clinic_admin',%s) RETURNING id", (body.username.strip(), hash_password(body.password), body.clinician_name.strip(), clinic_id))
         account_id = cur.fetchone()['id']
-        cur.execute('INSERT INTO clinicians (name,mobile_number,email,clinic_id,clinical_role,added_by,account_id) VALUES (%s,%s,%s,%s,%s,%s,%s)', (body.clinician_name.strip(), (body.clinician_mobile or "").strip() or None, (body.clinician_email or "").strip() or None, clinic_id, body.clinical_role.strip(), account_id, account_id))
-        cur.execute('UPDATE clinics SET admin_id=(SELECT clinician_id FROM clinicians WHERE account_id=%s) WHERE id=%s', (account_id, clinic_id))
+        if any(person.clinician_id is not None for person in body.additional_clinicians):
+            raise HTTPException(422, 'New doctors cannot have an existing clinician ID')
+        first_doctor = ClinicianInput(name=body.clinician_name, mobile_number=body.clinician_mobile,
+                                     email=body.clinician_email, clinical_role=body.clinical_role)
+        saved_ids = save_clinicians(cur, clinic_id, [first_doctor, *body.additional_clinicians],
+                                   account_id, first_is_admin=True)
+        cur.execute('UPDATE clinicians SET account_id=%s WHERE clinician_id=%s', (account_id, saved_ids[0]))
+        cur.execute('UPDATE clinics SET admin_id=%s WHERE id=%s', (saved_ids[0], clinic_id))
     return {'clinic_id': clinic_id, 'status': 'pending'}
 
 
@@ -364,7 +405,7 @@ def admin_clinic_details(clinic_id: int, admin=Depends(admin_user), conn=Depends
         clinic = cur.fetchone()
         if not clinic:
             raise HTTPException(status_code=404, detail='Clinic not found')
-        cur.execute("SELECT c.name, c.mobile_number, c.email, c.clinical_role, u.username FROM clinicians c LEFT JOIN users u ON u.id=c.account_id WHERE c.clinic_id=%s ORDER BY c.clinician_id", (clinic_id,))
+        cur.execute("SELECT c.clinician_id, c.name, c.mobile_number, c.email, c.clinical_role, u.username FROM clinicians c LEFT JOIN users u ON u.id=c.account_id WHERE c.clinic_id=%s ORDER BY c.clinician_id", (clinic_id,))
         clinic['clinicians'] = cur.fetchall()
     return clinic
 
@@ -609,6 +650,10 @@ def provision_clinician(cur, clinic_id, person_id, person):
 
 
 def create_clinic_account(cur, username, password, name, role, clinic_id):
+    if not password.strip() or len(password) < 8:
+        raise HTTPException(422, 'Password must have at least 8 characters')
+    if not re.fullmatch(r'[A-Za-z0-9._-]{2,30}', username.strip()):
+        raise HTTPException(422, 'Username must contain 2–30 letters, digits, dots, underscores or hyphens')
     cur.execute("INSERT INTO users (username,password,name,role,clinic_id) VALUES (%s,%s,%s,%s,%s) "
                 "ON CONFLICT DO NOTHING RETURNING id", (username.strip(), hash_password(password), name, role, clinic_id))
     account = cur.fetchone()
@@ -641,7 +686,7 @@ def save_clinicians(cur, clinic_id: int, clinicians: list[ClinicianInput], added
                         "WHERE clinician_id = %s AND clinic_id = %s",
                         (person.name, person.mobile_number, person.email, person.clinical_role, person.clinician_id, clinic_id))
         saved_ids.append(person_id)
-        if not (first_is_admin and index == 0) and (person.clinician_id is None or person.username or person.password):
+        if not (first_is_admin and index == 0) and (person.username or person.password):
             provision_clinician(cur, clinic_id, person_id, person)
     cur.execute("DELETE FROM clinicians WHERE clinic_id = %s AND account_id IS NULL AND NOT (clinician_id = ANY(%s))",
                 (clinic_id, ids))
@@ -657,11 +702,13 @@ def clinic_with_clinicians(cur, clinic: dict) -> dict:
 
 @app.post("/api/clinics", status_code=status.HTTP_201_CREATED)
 def create_clinic(body: ClinicInput, user=Depends(clinic_manager), conn=Depends(connection)):
+    if not body.state or not body.city:
+        raise HTTPException(422, 'State and city are required')
     if not body.clinicians or not body.admin_username or not body.admin_password:
         raise HTTPException(status_code=400, detail='A clinic admin clinician, username and password are required')
     if not body.admin_username.strip() or len(body.admin_username.strip()) > 30:
         raise HTTPException(status_code=400, detail='Enter a valid clinic admin username')
-    if len(body.admin_password) < 8:
+    if not body.admin_password.strip() or len(body.admin_password) < 8:
         raise HTTPException(status_code=400, detail='Password must have at least 8 characters')
     if body.clinicians and any(person.clinician_id is not None for person in body.clinicians):
         raise HTTPException(status_code=400, detail="New clinicians cannot have an ID")
