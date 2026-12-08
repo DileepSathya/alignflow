@@ -1338,6 +1338,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     'comments',
     'issues',
   };
+  String? selectedCaseDocument;
   @override
   void initState() {
     super.initState();
@@ -3617,11 +3618,36 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       'Business address: ${(data['clinic'] as Map)['business_address']}'),
                 ]),
                 section: 'clinic'),
-            panel('Case Documents', Column(children: [
-              documentPanel(data, 'scan'),
-              documentPanel(data, 'xray'),
-              documentPanel(data, 'photograph'),
-            ]), section: 'case_documents'),
+            panel('Case Documents', LayoutBuilder(builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 780 ? 3 : constraints.maxWidth >= 520 ? 2 : 1;
+              const categories = ['scan', 'xray', 'photograph'];
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Wrap(spacing: 12, runSpacing: 12, children: [
+                  for (final category in categories)
+                    SizedBox(width: (constraints.maxWidth - 12 * (columns - 1)) / columns,
+                      child: Card(
+                        color: selectedCaseDocument == category ? const Color(0xFFE6F2F2) : null,
+                        child: InkWell(
+                          onTap: () => setState(() => selectedCaseDocument = category),
+                          child: Padding(padding: const EdgeInsets.all(16), child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(category == 'scan' ? 'Scan documents' : documentLabel(category),
+                                  style: const TextStyle(fontWeight: FontWeight.bold)),
+                              const SizedBox(height: 8),
+                              Text((data['${category}_version'] as int? ?? 0) > 0
+                                  ? 'Latest: V${data['${category}_version']}' : 'No version'),
+                            ]),
+                          ),
+                        ),
+                      ),
+                    ),
+                ]),
+                if (selectedCaseDocument != null) ...[
+                  const SizedBox(height: 16),
+                  documentPanel(data, selectedCaseDocument!, mobilePage: true),
+                ],
+              ]);
+            }), section: 'case_documents'),
             documentPanel(data, 'plan'),
             panel(
                 'Comments (${(data['comments'] as List).length})',
