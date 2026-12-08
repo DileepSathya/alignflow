@@ -25,7 +25,7 @@ void main() {
         patient: '', doctor: '', clinic: '', quantities: quantities);
 
     final counts = {'upper_aligners': '0', 'lower_aligners': 4, 'templates': 2};
-    expect(note(counts), contains('Upper aligners: 0    Upper templates:\n'));
+    expect(note(counts), contains('Upper aligners: 0    Upper templates: \n'));
     expect(note(counts), contains('Retainers: \nTotal trays: \n'));
     expect(note({...counts, 'retainers': 2}), contains('Total trays: 8\n'));
   });

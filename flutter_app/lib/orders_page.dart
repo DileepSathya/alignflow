@@ -1,3 +1,6 @@
+import 'dropped_document.dart';
+import 'document_preview.dart';
+import 'document_section_widgets.dart';
 import 'batch_counts_dialog.dart';
 import 'batch_allocation.dart';
 import 'plan_counts.dart';
@@ -1470,7 +1473,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     });
     try {
       if (planDraft != null) {
-        await flushPlanCounts(submitting: body?['status'] == 'plan_completed');
+        await flushPlanCounts(submitting: true);
       }
       if (path.endsWith('/status') && batchNumber != null) {
         body = {...?body, 'batch_number': batchNumber};
@@ -1858,37 +1861,71 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     });
   }
 
-  Future<void> addFiles(String category, {bool video = false}) async {
+  List<PlatformFile> retryFiles = [];
+  String? uploadCategory, uploadingName;
+  int? uploadVersion;
+
+  Future<void> addFiles(String category,
+      {bool video = false,
+      List<PlatformFile>? files,
+      int? targetVersion}) async {
+    if (busy) return;
+    final int? version = targetVersion ??
+        (category == 'scan'
+            ? (selectedScanVersion ?? order?['scan_version'])
+            : (selectedPlanVersion ?? order?['plan_version']));
     setState(() {
       busy = true;
       error = null;
     });
-    var uploaded = false;
     try {
-      final selection = await FilePicker.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: video
-              ? ['mp4', 'mov', 'webm']
-              : ['pdf', 'jpg', 'jpeg', 'png', 'stl']);
-      for (final file in selection) {
+      await flushPlanCounts(submitting: true);
+      final selection = files ??
+          await FilePicker.pickFiles(
+              type: FileType.custom,
+              allowedExtensions: video
+                  ? ['mp4', 'mov', 'webm']
+                  : ['pdf', 'jpg', 'jpeg', 'png', 'stl']);
+      retryFiles = List.of(selection);
+      uploadCategory = category;
+      uploadVersion = version;
+      while (retryFiles.isNotEmpty) {
+        final file = retryFiles.first;
+        final extension = file.name.split('.').last.toLowerCase();
+        if (!(category == 'plan'
+                ? ['pdf', 'jpg', 'jpeg', 'png', 'stl', 'mp4', 'mov', 'webm']
+                : ['pdf', 'jpg', 'jpeg', 'png', 'stl'])
+            .contains(extension))
+          throw ApiException('Unsupported file: ${file.name}');
         if (!mounted) return;
-        await widget.api.uploadOrderFile(widget.orderId, file,
+        setState(() => uploadingName = file.name);
+        final result = await widget.api.uploadOrderFile(widget.orderId, file,
             category: category,
-            scanVersion: category == 'scan'
-                ? (selectedScanVersion ?? order?['scan_version']) as int?
-                : null,
-            planVersion: category == 'plan'
-                ? (selectedPlanVersion ?? order?['plan_version']) as int?
-                : null);
-        uploaded = true;
+            scanVersion: category == 'scan' ? version : null,
+            planVersion: category == 'plan' ? version : null);
+        retryFiles.removeAt(0);
+        if (mounted)
+          setState(() => order = result['order'] as Map<String, dynamic>);
       }
-      if (uploaded && mounted) await refresh();
     } catch (e) {
-      if (uploaded && mounted) await refresh();
       if (mounted) setState(() => error = e.toString());
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted)
+        setState(() {
+          busy = false;
+          uploadingName = null;
+        });
     }
+  }
+
+  Future<void> previewFile(Map document) async {
+    await showDialog<void>(
+        context: context,
+        builder: (_) => DocumentPreview(
+            name: document['name'] as String,
+            load: () async => Uint8List.fromList(await widget.api
+                .downloadOrderFile(widget.orderId, document['id'] as String)),
+            onDownload: () => downloadFile(document)));
   }
 
   Future<void> pickIssueFiles() async {
@@ -2458,7 +2495,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     );
   }
 
-  Widget documentPanel(Map<String, dynamic> data, String category,
+  Widget legacyDocumentPanel(Map<String, dynamic> data, String category,
       {bool mobilePage = false, VoidCallback? rebuildMobilePage}) {
     final isScan = category == 'scan';
     final title = documentLabel(category);
@@ -2530,7 +2567,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                   padding: const EdgeInsets.all(16),
                   children: [
                     if (order != null)
-                      documentPanel(order!, category, mobilePage: true,
+                      legacyDocumentPanel(order!, category, mobilePage: true,
                           rebuildMobilePage: () {
                         if (routeContext.mounted) setPageState(() {});
                       }),
@@ -2685,6 +2722,339 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     return panel(heading, content, section: '${category}_documents');
   }
 
+  Widget documentPanel(Map<String, dynamic> data, String category,
+      {bool mobilePage = false, VoidCallback? rebuildMobilePage}) {
+    if (category != 'scan' && category != 'plan')
+      return legacyDocumentPanel(data, category,
+          mobilePage: mobilePage, rebuildMobilePage: rebuildMobilePage);
+    final isScan = category == 'scan';
+    final title = documentLabel(category);
+    final versioned = category == 'scan' || category == 'plan';
+    final versions = (data['${category}_versions'] as List? ?? []).cast<Map>();
+    final latest = data['${category}_version'] as int? ?? 0;
+    final requested = isScan ? selectedScanVersion : selectedPlanVersion;
+    final selected =
+        versions.any((v) => v['version'] == requested) ? requested! : latest;
+    final planningIssueOpen = data['status'] == 'issue_raised' &&
+        (data['issues'] as List? ?? []).any((issue) =>
+            issue['raised_to'] == 'planning' && issue['resolved_at'] == null);
+    final selectedVersion = versions.firstWhere(
+        (version) => version['version'] == selected,
+        orElse: () => <String, dynamic>{});
+    final versionCreatedAt =
+        DateTime.tryParse(selectedVersion['created_at']?.toString() ?? '');
+    final versionForPlanningIssue = planningIssueOpen &&
+        versionCreatedAt != null &&
+        (data['issues'] as List? ?? []).any((issue) {
+          final raisedAt = DateTime.tryParse(issue['at']?.toString() ?? '');
+          return issue['raised_to'] == 'planning' &&
+              issue['resolved_at'] == null &&
+              raisedAt != null &&
+              !versionCreatedAt.isBefore(raisedAt);
+        });
+    final canEditVersioned = !workflowReadOnly &&
+        (data['status'] != 'issue_raised' ||
+            planningIssueOpen && ['planning', 'admin'].contains(widget.role));
+    final canEditVersionedDocuments = const {
+      'scanner_review',
+      'scanner_missing',
+      'planner_document_review',
+      'submitted',
+      'planning_in_progress',
+      'issue_raised'
+    }.contains(data['status']);
+    final documents = (data['documents'] as List).cast<Map>().where((document) {
+      final assignedCategory = document['category'];
+      return (document['issue_id'] as String? ?? '').isEmpty &&
+          (assignedCategory == category ||
+              (isScan && assignedCategory == null)) &&
+          ((isScan && assignedCategory == null) ||
+              (!versioned ||
+                  (document['${category}_version'] ?? 1) == selected));
+    }).toList();
+    final heading = '$title (${documents.length})';
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LayoutBuilder(builder: (context, constraints) {
+          final phone =
+              SectionLayout.phoneOf(context) ?? constraints.maxWidth < 720;
+          final versionControl = <Widget>[
+            if (versions.isNotEmpty)
+              VersionChip(
+                versions: versions.map((v) => v['version'] as int).toList(),
+                selected: selected,
+                latest: latest,
+                onChanged: busy
+                    ? null
+                    : (value) async {
+                        setState(() => busy = true);
+                        try {
+                          await flushPlanCounts(submitting: true);
+                        } catch (e) {
+                          if (mounted)
+                            setState(() {
+                              error = e.toString();
+                              busy = false;
+                            });
+                          return;
+                        }
+                        if (!mounted) return;
+                        setState(() {
+                          busy = false;
+                          if (isScan) {
+                            selectedScanVersion = value;
+                          } else {
+                            selectedPlanVersion = value;
+                          }
+                        });
+                        rebuildMobilePage?.call();
+                      },
+              ),
+          ];
+          final createControl = <Widget>[
+            if (versioned &&
+                canEditVersioned &&
+                data['status'] != 'cancelled' &&
+                canEditVersionedDocuments &&
+                (isScan || ['planning', 'admin'].contains(widget.role)))
+              OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        if (isScan) {
+                          selectedScanVersion = null;
+                        } else {
+                          selectedPlanVersion = null;
+                        }
+                        final operation = action(
+                            'POST',
+                            '/api/orders/${widget.orderId}/$category-versions',
+                            {});
+                        rebuildMobilePage?.call();
+                        await operation;
+                        rebuildMobilePage?.call();
+                      },
+                icon: const Icon(Icons.add),
+                label: Text(phone ? 'New version' : 'Create new version'),
+              ),
+          ];
+          final notesControl = <Widget>[
+            if (category == 'plan' && !clinicUser)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.edit_note),
+                label: const Text('Prefilled notes'),
+                onPressed: () {
+                  final doctor = assignedClinicianName(data);
+                  showDialog<void>(
+                    context: context,
+                    builder: (_) => PlanNotesDialog(
+                      version: selectedVersion['version'] as int?,
+                      initialText: treatmentPlanNote(
+                        patient: data['patient_name'] as String? ?? '',
+                        doctor: doctor == '—' ? '' : doctor,
+                        clinic:
+                            (data['clinic'] as Map?)?['name'] as String? ?? '',
+                        quantities:
+                            selected == draftPlanVersion && planDraft != null
+                                ? planDraft
+                                : selectedVersion['quantities'] as Map?,
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ];
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  ...versionControl,
+                  const Spacer(),
+                  if (!phone) ...notesControl,
+                  if (!phone && notesControl.isNotEmpty)
+                    const SizedBox(width: 12),
+                  ...createControl
+                ]),
+                if (phone && notesControl.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  ...notesControl
+                ],
+              ]);
+        }),
+        const SizedBox(height: 20),
+        ...[
+          if (category == 'plan' && versions.isNotEmpty)
+            PlanCounts(
+              key: ValueKey('plan-$selected'),
+              quantities: selected == draftPlanVersion && planDraft != null
+                  ? planDraft
+                  : versions.firstWhere(
+                      (v) => v['version'] == selected)['quantities'] as Map?,
+              editable: !workflowReadOnly &&
+                  (data['status'] == 'planning_in_progress' ||
+                      versionForPlanningIssue) &&
+                  selected == latest &&
+                  ['planning', 'admin'].contains(widget.role),
+              busy: busy,
+              onChanged: (values) => editPlanCounts(selected, values),
+            ),
+          if (versions.isNotEmpty && documents.isEmpty)
+            Text('No documents in V$selected.'),
+          if (selected != latest) const Text('Historical version ·read-only'),
+        ],
+        if (uploadCategory == category && uploadingName != null)
+          ListTile(
+              leading: const SizedBox(
+                  width: 24, height: 24, child: CircularProgressIndicator()),
+              title: Text('Uploading $uploadingName')),
+        if (uploadCategory == category && retryFiles.isNotEmpty && !busy)
+          TextButton.icon(
+              onPressed: () => addFiles(category,
+                  files: List.of(retryFiles), targetVersion: uploadVersion),
+              icon: const Icon(Icons.refresh),
+              label: Text('Retry ${retryFiles.length} remaining file(s)')),
+        if (!isScan && documents.isNotEmpty)
+          Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text('ATTACHMENTS (${documents.length})')),
+        for (final document in documents)
+          redesignedFile(data, document, isScan),
+        if (documents.isEmpty && versions.isEmpty) const Text('No files yet'),
+        if (canEditVersioned &&
+            data['status'] != 'cancelled' &&
+            (!versioned || canEditVersionedDocuments) &&
+            (!versioned || versions.isNotEmpty && selected == latest) &&
+            (versioned
+                ? (isScan || ['planning', 'admin'].contains(widget.role))
+                : (widget.role == 'admin' ||
+                        data['can_prepare_documents'] == true) &&
+                    ['scanner_review', 'scanner_missing']
+                        .contains(data['status'])))
+          UploadDropArea(
+            onDrop: busy
+                ? null
+                : (files) => addFiles(category,
+                    files: files.map(DroppedDocument.new).toList()),
+            title: isScan ? 'Add scans' : 'Add to this plan',
+            subtitle: isScan
+                ? 'Browse to add more to V$selected'
+                : 'Choose a file type',
+            buttons: [
+              for (final video in [false, if (category == 'plan') true])
+                Builder(builder: (context) {
+                  final primary = !video &&
+                      (isScan || (SectionLayout.phoneOf(context) ?? false));
+                  final callback = busy
+                      ? null
+                      : () async {
+                          await addFiles(category, video: video);
+                          rebuildMobilePage?.call();
+                        };
+                  return primary
+                      ? FilledButton.icon(
+                          onPressed: callback,
+                          icon: const Icon(Icons.upload_file),
+                          label: const Text('Upload documents'))
+                      : OutlinedButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  final upload =
+                                      addFiles(category, video: video);
+                                  rebuildMobilePage?.call();
+                                  await upload;
+                                  rebuildMobilePage?.call();
+                                },
+                          icon: Icon(video
+                              ? Icons.video_file_outlined
+                              : Icons.upload_file),
+                          label:
+                              Text(video ? 'Upload video' : 'Upload documents'),
+                        );
+                }),
+            ],
+          ),
+      ],
+    );
+    if (mobilePage) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(heading),
+          const Divider(),
+          if (error != null)
+            Text(error!, style: const TextStyle(color: Colors.red)),
+          content,
+        ],
+      );
+    }
+    final section = '${category}_documents';
+    return DocumentSection(
+        title: isScan ? 'Scan documents' : 'Plan',
+        count: documents.length,
+        collapsed: collapsedSections.contains(section),
+        onToggle: () => setState(() {
+              if (!collapsedSections.add(section))
+                collapsedSections.remove(section);
+            }),
+        child: content);
+  }
+
+  Widget redesignedFile(Map<String, dynamic> data, Map document, bool scan) {
+    if (document['category'] == null) return documentTile(data, document);
+    final name = document['name'] as String;
+    final video =
+        RegExp(r'\.(mp4|mov|webm)$', caseSensitive: false).hasMatch(name);
+    final image =
+        RegExp(r'\.(png|jpe?g)$', caseSensitive: false).hasMatch(name);
+    final delete = documentDeleteButton(data, document) as IconButton?;
+    return LayoutBuilder(
+        builder: (context, c) => FileCard(
+                name: name,
+                meta:
+                    '${video ? 'Video' : image ? 'Image' : 'Document'} · Uploaded by ${document['by']} (${document['role']})',
+                icon: video
+                    ? Icons.videocam_outlined
+                    : image
+                        ? Icons.image_outlined
+                        : Icons.description_outlined,
+                actions: [
+                  if (SectionLayout.phoneOf(context) ?? c.maxWidth < 720)
+                    PopupMenuButton<String>(
+                        tooltip: 'File actions',
+                        onSelected: (value) {
+                          if (value == 'download') downloadFile(document);
+                          if (value == 'preview') previewFile(document);
+                          if (value == 'delete') delete?.onPressed?.call();
+                        },
+                        itemBuilder: (_) => [
+                              PopupMenuItem(
+                                  value: 'preview',
+                                  child: Text(video ? 'Play' : 'Preview')),
+                              const PopupMenuItem(
+                                  value: 'download', child: Text('Download')),
+                              if (delete is IconButton &&
+                                  delete.onPressed != null)
+                                const PopupMenuItem(
+                                    value: 'delete', child: Text('Delete'))
+                            ])
+                  else ...[
+                    IconButton(
+                        tooltip: video ? 'Play video' : 'Preview file',
+                        onPressed: () => previewFile(document),
+                        icon: Icon(video
+                            ? Icons.play_arrow_outlined
+                            : Icons.visibility_outlined)),
+                    IconButton(
+                        tooltip: 'Download file',
+                        onPressed: () => downloadFile(document),
+                        icon: const Icon(Icons.download_outlined)),
+                    if (delete != null) delete
+                  ],
+                ]));
+  }
+
   Widget documentTile(Map<String, dynamic> data, Map document) {
     final unclassified = document['category'] == null;
     final path = '/api/orders/${widget.orderId}/documents/${document['id']}';
@@ -2726,13 +3096,45 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         !(data['checklist'] as List? ?? []).any(
             (item) => (item['document_ids'] as List).contains(document['id']));
     if (workflowReadOnly || !canDelete) return null;
+    if (['scan', 'plan'].contains(document['category']) &&
+        !const {
+          'scanner_review',
+          'scanner_missing',
+          'planner_document_review',
+          'submitted',
+          'planning_in_progress',
+          'issue_raised'
+        }.contains(data['status'])) return null;
+    if (data['status'] == 'issue_raised' &&
+        ['scan', 'plan'].contains(document['category']) &&
+        !(const {'planning', 'admin'}.contains(widget.role) &&
+            (data['issues'] as List? ?? []).any((issue) =>
+                issue['raised_to'] == 'planning' &&
+                issue['resolved_at'] == null))) return null;
     return IconButton(
       tooltip: 'Delete',
-      icon: const Icon(Icons.delete_outline),
+      icon: Icon(Icons.delete_outline,
+          color:
+              document['category'] == 'plan' ? const Color(0xFFB3261E) : null),
       onPressed: busy
           ? null
           : () async {
+              final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                          title: const Text('Delete attachment?'),
+                          content: Text(document['name'] as String),
+                          actions: [
+                            TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: const Text('Cancel')),
+                            FilledButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: const Text('Delete'))
+                          ]));
+              if (confirmed != true) return;
               try {
+                await flushPlanCounts(submitting: true);
                 await widget.api.request('DELETE',
                     '/api/orders/${widget.orderId}/documents/${document['id']}');
                 await refresh();

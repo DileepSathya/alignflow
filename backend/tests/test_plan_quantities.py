@@ -43,7 +43,7 @@ class PlanQuantitiesTests(unittest.TestCase):
                                          lower_aligners=1, retainers=0)
 
     def test_doctor_review_locks_latest_plan_counts(self):
-        self.doc.update(status="plan_completed", plan_versions=[{"version": 1}])
+        self.doc.update(status="plan_completed", scanner_approved=True, plan_versions=[{"version": 1}])
         counts = main.PlanQuantitiesInput(templates=1, upper_aligners=2,
                                          lower_aligners=2, retainers=0)
         with self.assertRaises(HTTPException) as caught:
@@ -54,7 +54,7 @@ class PlanQuantitiesTests(unittest.TestCase):
     def test_open_planning_issue_allows_counts_only_in_new_version(self):
         raised_at = main.now()
         self.doc.update(status="issue_raised", issues=[{
-            "raised_to": "planning", "resolved_at": None, "at": raised_at,
+            "id": "planning-issue", "raised_to": "planning", "resolved_at": None, "at": raised_at,
         }], plan_versions=[{
             "version": 1, "created_at": (raised_at - timedelta(minutes=1)).isoformat(),
         }])

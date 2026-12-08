@@ -42,6 +42,14 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <script src="plan_clipboard.js"></script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script type="module">
+    import * as pdfjsLib from './pdfjs/pdf.min.mjs';
+    globalThis.pdfjsLib = pdfjsLib;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./pdfjs/pdf.worker.min.mjs', document.baseURI).href;
+    globalThis.pdfRenderOptions = {};
+    const bootstrap = document.createElement('script');
+    bootstrap.src = 'flutter_bootstrap.js';
+    document.body.appendChild(bootstrap);
+  </script>
 </body>
 </html>
