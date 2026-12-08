@@ -1,7 +1,17 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'plan_note_format.dart';
 import 'plan_clipboard.dart'
     if (dart.library.js_interop) 'plan_clipboard_web.dart';
+
+bool canEditPlanReport(String role, int? userId, Map? assignedPlanner) =>
+    role == 'admin' ||
+    (role == 'planning' &&
+        userId != null &&
+        assignedPlanner?['id'] == userId);
 
 String treatmentPlanNote({
   required String patient,
@@ -82,9 +92,17 @@ Go Green: Save paper, save trees, save the planet. Please print only when necess
 }
 
 class PlanNotesDialog extends StatefulWidget {
-  const PlanNotesDialog({super.key, required this.initialText, this.version});
+  const PlanNotesDialog({
+    super.key,
+    required this.initialText,
+    this.version,
+    this.download = false,
+    this.editable = true,
+  });
   final String initialText;
   final int? version;
+  final bool download;
+  final bool editable;
 
   @override
   State<PlanNotesDialog> createState() => _PlanNotesDialogState();
@@ -112,22 +130,41 @@ class _PlanNotesDialogState extends State<PlanNotesDialog> {
     }
   }
 
+  Future<void> download() async {
+    try {
+      final path = await FilePicker.saveFile(
+        fileName:
+            'plan-report${widget.version == null ? '' : '-v${widget.version}'}.txt',
+        bytes: Uint8List.fromList(utf8.encode(controller.text)),
+      );
+      if (mounted && path != null) {
+        setState(() => status = 'Report downloaded.');
+      }
+    } on Exception {
+      if (mounted) setState(() => status = 'Download failed. Please try again.');
+    }
+  }
+
   @override
   Widget build(BuildContext context) => AlertDialog(
         scrollable: true,
         title: Text(widget.version == null
-            ? 'Prefilled Notes'
-            : 'Prefilled Notes · V${widget.version}'),
+            ? 'Reports'
+            : 'Reports · V${widget.version}'),
         content: SizedBox(
           width: 680,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                  'Complete the details below. After pasting into Gmail, attach the plan video and PDF.'),
+              Text(widget.editable
+                  ? (widget.download
+                      ? 'Complete the report below, then download it as a text file.'
+                      : 'Complete the details below. After pasting into Gmail, attach the plan video and PDF.')
+                  : 'Review the report below.'),
               const SizedBox(height: 12),
               TextField(
                 controller: controller,
+                readOnly: !widget.editable,
                 minLines: 5,
                 maxLines: 14,
                 decoration: const InputDecoration(
@@ -146,9 +183,9 @@ class _PlanNotesDialogState extends State<PlanNotesDialog> {
               onPressed: () => Navigator.pop(context),
               child: const Text('Close')),
           FilledButton.icon(
-              onPressed: copy,
-              icon: const Icon(Icons.copy),
-              label: const Text('Copy for Gmail')),
+              onPressed: widget.download ? download : copy,
+              icon: Icon(widget.download ? Icons.download : Icons.copy),
+              label: Text(widget.download ? 'Download TXT' : 'Copy for Gmail')),
         ],
       );
 }

@@ -47,7 +47,7 @@ void main() {
                               final notes = OutlinedButton.icon(
                                   onPressed: () {},
                                   icon: const Icon(Icons.edit_note),
-                                  label: const Text('Prefilled notes'));
+                                  label: const Text('Reports'));
                               return Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,

@@ -5,6 +5,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Only admins and the assigned planner can edit reports', () {
+    const assigned = {'id': 7};
+    expect(canEditPlanReport('admin', 2, assigned), isTrue);
+    expect(canEditPlanReport('planning', 7, assigned), isTrue);
+    expect(canEditPlanReport('planning', 8, assigned), isFalse);
+    expect(canEditPlanReport('planning', null, assigned), isFalse);
+    expect(canEditPlanReport('clinic_admin', 7, assigned), isFalse);
+  });
+
   test('Gmail markup includes section styles and escapes edited case details',
       () {
     final html = planNoteHtml(treatmentPlanNote(
@@ -49,7 +58,7 @@ void main() {
         home: Scaffold(
       body: PlanNotesDialog(version: 2, initialText: 'Client name: Lee'),
     )));
-    expect(find.text('Prefilled Notes · V2'), findsOneWidget);
+    expect(find.text('Reports · V2'), findsOneWidget);
     const edited =
         'Client name: Lee\nRequirement: reviewed\nPhone: +91 98765 43210';
     await tester.enterText(find.byType(TextField), edited);
@@ -57,5 +66,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(clipboard, edited);
     expect(find.text('Copied to clipboard.'), findsOneWidget);
+  });
+
+  testWidgets('Clinic admin report offers a TXT download', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+      body: PlanNotesDialog(
+          version: 2,
+          initialText: 'Client name: Lee',
+          download: true,
+          editable: false),
+    )));
+    expect(find.text('Reports · V2'), findsOneWidget);
+    expect(find.text('Download TXT'), findsOneWidget);
+    expect(find.text('Copy for Gmail'), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
   });
 }

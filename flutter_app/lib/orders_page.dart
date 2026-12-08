@@ -2630,15 +2630,18 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               icon: const Icon(Icons.add),
               label: const Text('Create new version'),
             ),
-          if (category == 'plan' && !clinicUser)
+          if (category == 'plan' && widget.role != 'clinician')
             OutlinedButton.icon(
               icon: const Icon(Icons.edit_note),
-              label: const Text('Prefilled Notes'),
+              label: const Text('Reports'),
               onPressed: () {
                 final doctor = assignedClinicianName(data);
                 showDialog<void>(
                   context: context,
                   builder: (_) => PlanNotesDialog(
+                    download: widget.role == 'clinic_admin',
+                    editable: canEditPlanReport(widget.role, widget.userId,
+                        data['assigned_planner'] as Map?),
                     version: selectedVersion['version'] as int?,
                     initialText: treatmentPlanNote(
                       patient: data['patient_name'] as String? ?? '',
@@ -2724,9 +2727,6 @@ class _OrderDetailPageState extends State<OrderDetailPage>
 
   Widget documentPanel(Map<String, dynamic> data, String category,
       {bool mobilePage = false, VoidCallback? rebuildMobilePage}) {
-    if (category != 'scan' && category != 'plan')
-      return legacyDocumentPanel(data, category,
-          mobilePage: mobilePage, rebuildMobilePage: rebuildMobilePage);
     final isScan = category == 'scan';
     final title = documentLabel(category);
     final versioned = category == 'scan' || category == 'plan';
@@ -2773,6 +2773,38 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                   (document['${category}_version'] ?? 1) == selected));
     }).toList();
     final heading = '$title (${documents.length})';
+    if (!mobilePage && !versioned && MediaQuery.sizeOf(context).width < 600) {
+      return ListTile(
+        minTileHeight: 52,
+        leading: const Icon(Icons.description_outlined,
+            size: 20, color: Color(0xFF1B3A6B)),
+        title: Text(heading,
+            style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF1B3A6B))),
+        trailing: const Icon(Icons.chevron_right, size: 18),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (routeContext) => StatefulBuilder(
+            builder: (routeContext, setPageState) => Scaffold(
+              appBar: AppBar(title: Text(title)),
+              body: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    if (order != null)
+                      documentPanel(order!, category, mobilePage: true,
+                          rebuildMobilePage: () {
+                        if (routeContext.mounted) setPageState(() {});
+                      }),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        )),
+      );
+    }
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2840,15 +2872,18 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               ),
           ];
           final notesControl = <Widget>[
-            if (category == 'plan' && !clinicUser)
+            if (category == 'plan' && widget.role != 'clinician')
               OutlinedButton.icon(
                 icon: const Icon(Icons.edit_note),
-                label: const Text('Prefilled notes'),
+                label: const Text('Reports'),
                 onPressed: () {
                   final doctor = assignedClinicianName(data);
                   showDialog<void>(
                     context: context,
                     builder: (_) => PlanNotesDialog(
+                      download: widget.role == 'clinic_admin',
+                      editable: canEditPlanReport(widget.role, widget.userId,
+                          data['assigned_planner'] as Map?),
                       version: selectedVersion['version'] as int?,
                       initialText: treatmentPlanNote(
                         patient: data['patient_name'] as String? ?? '',
@@ -2882,7 +2917,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 ],
               ]);
         }),
-        const SizedBox(height: 20),
+        if (versioned) const SizedBox(height: 20),
         ...[
           if (category == 'plan' && versions.isNotEmpty)
             PlanCounts(
@@ -2936,15 +2971,22 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 ? null
                 : (files) => addFiles(category,
                     files: files.map(DroppedDocument.new).toList()),
-            title: isScan ? 'Add scans' : 'Add to this plan',
+            title: isScan
+                ? 'Add scans'
+                : category == 'plan'
+                    ? 'Add to this plan'
+                    : 'Add ${category == 'xray' ? 'X-rays' : 'photographs'}',
             subtitle: isScan
                 ? 'Browse to add more to V$selected'
-                : 'Choose a file type',
+                : category == 'plan'
+                    ? 'Choose a file type'
+                    : 'Browse to add files',
             buttons: [
               for (final video in [false, if (category == 'plan') true])
                 Builder(builder: (context) {
                   final primary = !video &&
-                      (isScan || (SectionLayout.phoneOf(context) ?? false));
+                      (category != 'plan' ||
+                          (SectionLayout.phoneOf(context) ?? false));
                   final callback = busy
                       ? null
                       : () async {
@@ -2991,7 +3033,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     }
     final section = '${category}_documents';
     return DocumentSection(
-        title: isScan ? 'Scan documents' : 'Plan',
+        title: isScan ? 'Scan documents' : title,
         count: documents.length,
         collapsed: collapsedSections.contains(section),
         onToggle: () => setState(() {
