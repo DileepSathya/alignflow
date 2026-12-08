@@ -685,6 +685,11 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
   bool get readyForReview => files.values.every((items) => items.isNotEmpty);
   String? createdOrderId;
   int uploadedCount = 0;
+  bool reviewIntent = false;
+  String? activeCategory;
+  String? failedCategory;
+  final completedFiles = <String, int>{};
+  final previews = <PlatformFile, Future<Uint8List>>{};
   @override
   void dispose() {
     name.dispose();
@@ -709,7 +714,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
   }
 
   Future<void> save({bool sendForReview = false}) async {
-    if (sendForReview && !readyForReview) return;
+    if (saving || (sendForReview && !readyForReview)) return;
     if (name.text.trim().isEmpty || clinicId == null || clinicianId == null) {
       setState(
           () => error = 'Enter patient name, then select a clinic and doctor.');
@@ -728,6 +733,8 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
     }
     setState(() {
       saving = true;
+      reviewIntent = sendForReview;
+      failedCategory = null;
       error = null;
     });
     try {
@@ -754,17 +761,30 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
           for (final file in entry.value) (category: entry.key, file: file)
       ];
       while (uploadedCount < uploads.length) {
+        if (mounted)
+          setState(() => activeCategory = uploads[uploadedCount].category);
         await widget.api.uploadOrderFile(
             createdOrderId!, uploads[uploadedCount].file,
             category: uploads[uploadedCount].category);
-        uploadedCount++;
+        if (mounted)
+          setState(() {
+            completedFiles.update(uploads[uploadedCount].category, (n) => n + 1,
+                ifAbsent: () => 1);
+            uploadedCount++;
+          });
       }
+      activeCategory = null;
       if (sendForReview) {
         await widget.api.request(
             'POST', '/api/orders/$createdOrderId/document-review/submit');
       }
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        setState(() => allowClose = true);
+        Navigator.pop(context, true);
+      }
     } catch (e) {
+      failedCategory = activeCategory;
+      activeCategory = null;
       if (mounted)
         setState(() => error = createdOrderId == null
             ? e.toString()
@@ -774,137 +794,459 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
     }
   }
 
+  int step = 0;
+  bool validated = false;
+  bool allowClose = false;
+  final fieldKeys = List.generate(7, (_) => GlobalKey());
+  String? problem(int i) {
+    if (!validated) return null;
+    return switch (i) {
+      0 => clinicId == null ? 'Select a clinic' : null,
+      1 => clinicianId == null ? 'Select a doctor' : null,
+      2 => name.text.trim().isEmpty ? 'Enter the patient name' : null,
+      3 => mobile.text.isNotEmpty &&
+              !RegExp(r'^\d{10}$').hasMatch(mobile.text.trim())
+          ? 'Enter a 10-digit mobile number'
+          : null,
+      4 => email.text.isNotEmpty &&
+              !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email.text.trim())
+          ? 'Enter a valid email'
+          : null,
+      5 => age.text.isNotEmpty &&
+              (int.tryParse(age.text) == null ||
+                  int.parse(age.text) < 0 ||
+                  int.parse(age.text) > 120)
+          ? 'Enter an age from 0 to 120'
+          : null,
+      _ => notes.text.trim().isEmpty ? 'Add case notes' : null,
+    };
+  }
+
+  bool validate({bool patientOnly = false}) {
+    setState(() => validated = true);
+    final bad = List.generate(patientOnly ? 6 : 7, (i) => i)
+        .where((i) => problem(i) != null)
+        .firstOrNull;
+    if (bad == null) return true;
+    if (bad < 6) setState(() => step = 0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = fieldKeys[bad].currentContext;
+      if (c != null)
+        Scrollable.ensureVisible(c,
+            duration: const Duration(milliseconds: 200));
+    });
+    return false;
+  }
+
+  Future<void> close() async {
+    if (saving) return;
+    final dirty = [name, mobile, email, age, caseId, clinicPatientId, notes]
+            .any((c) => c.text.isNotEmpty) ||
+        files.values.any((f) => f.isNotEmpty) ||
+        selectedClinicId != null;
+    final discard = !dirty ||
+        await showDialog<bool>(
+                context: context,
+                builder: (c) => AlertDialog(
+                        title: const Text('Discard entered data?'),
+                        content: Text(createdOrderId == null
+                            ? 'Your entries will be lost.'
+                            : 'The order already exists. Remaining uploads will not finish here.'),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(c, false),
+                              child: const Text('Keep editing')),
+                          FilledButton(
+                              onPressed: () => Navigator.pop(c, true),
+                              child: const Text('Discard'))
+                        ])) ==
+            true;
+    if (discard && mounted) {
+      setState(() => allowClose = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) Navigator.pop(context);
+      });
+    }
+  }
+
+  Future<void> manage(String category, bool phone) async {
+    Widget body(BuildContext c, StateSetter update) => SafeArea(
+        child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(documentLabel(category)),
+              Flexible(
+                  child: ListView(shrinkWrap: true, children: [
+                for (final f in files[category]!)
+                  ListTile(
+                      leading: ['jpg', 'jpeg', 'png']
+                              .contains(f.extension?.toLowerCase())
+                          ? FutureBuilder<Uint8List>(
+                              future: previews.putIfAbsent(f, f.readAsBytes),
+                              builder: (_, snap) => snap.hasData
+                                  ? Image.memory(snap.data!,
+                                      width: 48,
+                                      height: 48,
+                                      fit: BoxFit.cover,
+                                      cacheWidth: 96,
+                                      errorBuilder: (_, __, ___) =>
+                                          const Icon(Icons.broken_image))
+                                  : const SizedBox(
+                                      width: 48,
+                                      height: 48,
+                                      child: Icon(Icons.image)))
+                          : const Icon(Icons.insert_drive_file),
+                      title: Text(f.name),
+                      subtitle: FutureBuilder<int?>(
+                          future: f.length(),
+                          builder: (_, snap) => Text(snap.hasError
+                              ? 'Size unavailable'
+                              : snap.data == null
+                                  ? 'Reading size…'
+                                  : '${(snap.data! / 1024).toStringAsFixed(1)} KB')),
+                      trailing: IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: saving || createdOrderId != null
+                              ? null
+                              : () {
+                                  setState(() => files[category]!.remove(f));
+                                  update(() {});
+                                }))
+              ])),
+              TextButton(
+                  onPressed: saving || createdOrderId != null
+                      ? null
+                      : () async {
+                          await pickFiles(category);
+                          update(() {});
+                        },
+                  child: const Text('Add more files')),
+              TextButton(
+                  onPressed: () => Navigator.pop(c), child: const Text('Done'))
+            ])));
+    if (phone) {
+      await showModalBottomSheet(
+          context: context,
+          isScrollControlled: true,
+          builder: (c) => StatefulBuilder(
+              builder: (c, u) => SizedBox(
+                  height: MediaQuery.sizeOf(c).height * .7,
+                  child: body(c, u))));
+    } else {
+      await showDialog(
+          context: context,
+          builder: (c) => Dialog(
+              child: SizedBox(
+                  width: 500,
+                  height: 450,
+                  child: StatefulBuilder(builder: (c, u) => body(c, u)))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final clinic =
-        widget.clinics.where((item) => item['id'] == clinicId).firstOrNull;
-    return AlertDialog(
-        title: const Text('Create order'),
-        content: SizedBox(
-            width: 560,
-            child: SingleChildScrollView(
-                child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<int>(
-                      initialValue: clinicId,
-                      decoration: const InputDecoration(labelText: 'Clinic *'),
-                      items: widget.clinics
-                          .map((item) => DropdownMenuItem(
-                              value: item['id'] as int,
-                              child: Text(item['clinic_name'] as String)))
-                          .toList(),
-                      onChanged: saving ||
-                              createdOrderId != null ||
-                              widget.clinics.length == 1
+    final width = MediaQuery.sizeOf(context).width;
+    final phone = width < 600;
+    final wide = width >= 960;
+    final clinic = widget.clinics.where((c) => c['id'] == clinicId).firstOrNull;
+    final locked = saving || createdOrderId != null;
+    Widget section(String title) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Text(title,
+            style: const TextStyle(
+                color: Color(0xff00707c),
+                fontSize: 14,
+                fontWeight: FontWeight.w600)));
+    Widget field(TextEditingController c, String label,
+            {int? index, int lines = 1, TextInputType? keyboard}) =>
+        Padding(
+            key: index == null ? null : fieldKeys[index],
+            padding: const EdgeInsets.only(bottom: 12),
+            child: TextField(
+                controller: c,
+                enabled: !locked,
+                keyboardType: keyboard,
+                maxLines: lines,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                    labelText: label,
+                    errorText: index == null ? null : problem(index))));
+    Widget pair(Widget a, Widget b) =>
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: a),
+          const SizedBox(width: 12),
+          Expanded(child: b)
+        ]);
+    final order =
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      section('Order'),
+      DropdownButtonFormField<int>(
+          key: fieldKeys[0],
+          initialValue: clinicId,
+          decoration:
+              InputDecoration(labelText: 'Clinic', errorText: problem(0)),
+          items: widget.clinics
+              .map((c) => DropdownMenuItem(
+                  value: c['id'] as int,
+                  child: Text(c['clinic_name'] as String)))
+              .toList(),
+          onChanged: locked
+              ? null
+              : (v) => setState(() {
+                    selectedClinicId = v;
+                    clinicianId = null;
+                  })),
+      if (clinic != null)
+        Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text([clinic['contact_number'], clinic['email']]
+                .where((v) => v != null && v.toString().isNotEmpty)
+                .join(' · '))),
+      const SizedBox(height: 12),
+      DropdownButtonFormField<int>(
+          key: fieldKeys[1],
+          initialValue: clinicianId,
+          decoration:
+              InputDecoration(labelText: 'Doctor', errorText: problem(1)),
+          items: ((clinic?['clinicians'] as List?) ?? [])
+              .map((d) => DropdownMenuItem(
+                  value: d['clinician_id'] as int,
+                  child: Text(d['name'] as String)))
+              .toList(),
+          onChanged: locked ? null : (v) => setState(() => clinicianId = v)),
+      section('Patient'),
+      field(name, 'Patient name', index: 2),
+      if (phone) ...[
+        field(mobile, 'Mobile (optional)',
+            index: 3, keyboard: TextInputType.phone),
+        field(email, 'Email (optional)',
+            index: 4, keyboard: TextInputType.emailAddress),
+        pair(
+            field(age, 'Age (optional)',
+                index: 5, keyboard: TextInputType.number),
+            field(caseId, 'Case ID (optional)')),
+        field(clinicPatientId, 'Clinic patient ID (optional)')
+      ] else ...[
+        pair(
+            field(mobile, 'Mobile (optional)',
+                index: 3, keyboard: TextInputType.phone),
+            field(age, 'Age (optional)',
+                index: 5, keyboard: TextInputType.number)),
+        field(email, 'Email (optional)',
+            index: 4, keyboard: TextInputType.emailAddress),
+        pair(field(caseId, 'Case ID (optional)'),
+            field(clinicPatientId, 'Clinic patient ID (optional)'))
+      ]
+    ]);
+    final caseSection =
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      section('Case'),
+      field(notes, 'Case notes', index: 6, lines: 5),
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        section('Case files'),
+        Text('${files.values.where((v) => v.isNotEmpty).length} of 3 added')
+      ]),
+      for (final entry in files.entries)
+        Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: CustomPaint(
+                foregroundPainter:
+                    entry.value.isEmpty ? const _DashedFileBorder() : null,
+                child: Container(
+                    constraints: const BoxConstraints(minHeight: 64),
+                    decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: entry.value.isEmpty
+                            ? null
+                            : Border.all(color: const Color(0xff8a9ca1)),
+                        borderRadius: BorderRadius.circular(10)),
+                    child: ListTile(
+                        title: Text(documentLabel(entry.key)),
+                        subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(entry.value.isEmpty
+                                  ? 'No files yet'
+                                  : entry.key == 'photograph'
+                                      ? '✓ ${entry.value.length} photos'
+                                      : '✓ ${entry.value.length} ${entry.value.length == 1 ? 'file' : 'files'}'),
+                              if (activeCategory == entry.key) ...[
+                                const LinearProgressIndicator(),
+                                Text(
+                                    '${completedFiles[entry.key] ?? 0} of ${entry.value.length} uploaded')
+                              ],
+                              if (failedCategory == entry.key)
+                                const Text('Upload failed. Retry to continue.',
+                                    style: TextStyle(color: Color(0xffb3261e))),
+                              if (completedFiles[entry.key] ==
+                                      entry.value.length &&
+                                  entry.value.isNotEmpty)
+                                const Text('Uploaded'),
+                            ]),
+                        trailing: OutlinedButton(
+                            onPressed: locked
+                                ? null
+                                : () => entry.value.isEmpty
+                                    ? pickFiles(entry.key)
+                                    : manage(entry.key, phone),
+                            child:
+                                Text(entry.value.isEmpty ? 'Add' : 'Edit')))))),
+      const Text('Planner review needs at least one file in each.'),
+      if (saving) ...[
+        const LinearProgressIndicator(),
+        Text('$uploadedCount files uploaded')
+      ],
+      if (error != null) ...[
+        Text(error!, style: const TextStyle(color: Color(0xffb3261e))),
+        TextButton(
+            onPressed: saving ? null : () => save(sendForReview: reviewIntent),
+            child: const Text('Retry'))
+      ]
+    ]);
+    final submit = OutlinedButton(
+        onPressed: saving
+            ? null
+            : () {
+                if (validate()) save();
+              },
+        child: const Text('Submit'));
+    final review = FilledButton(
+        onPressed: saving || !readyForReview
+            ? null
+            : () {
+                if (validate()) save(sendForReview: true);
+              },
+        child: const Text('Submit for planner review'));
+    final content = SafeArea(
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+          Padding(
+              padding:
+                  EdgeInsets.fromLTRB(phone ? 16 : 28, 16, phone ? 16 : 28, 4),
+              child: Row(children: [
+                if (phone)
+                  IconButton(
+                      onPressed: saving
                           ? null
-                          : (value) => setState(() {
-                                selectedClinicId = value;
-                                clinicianId = null;
-                              })),
-                  if (clinic != null) ...[
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<int>(
-                        initialValue: clinicianId,
-                        decoration:
-                            const InputDecoration(labelText: 'Doctor *'),
-                        items: ((clinic['clinicians'] as List?) ?? [])
-                            .map((person) => DropdownMenuItem<int>(
-                                value: person['clinician_id'] as int,
-                                child: Text(person['name'] as String)))
-                            .toList(),
-                        onChanged: saving || createdOrderId != null
-                            ? null
-                            : (value) => setState(() => clinicianId = value)),
-                    Text(
-                        'Contact: ${clinic['contact_number']}  •  ${clinic['email'] ?? 'No email'}'),
-                  ],
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: name,
-                      enabled: !saving && createdOrderId == null,
-                      decoration: InputDecoration(labelText: 'Patient name *')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: mobile,
-                      enabled: !saving && createdOrderId == null,
-                      decoration: InputDecoration(
-                          labelText: 'Patient mobile (optional)')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: email,
-                      enabled: !saving && createdOrderId == null,
-                      decoration: InputDecoration(
-                          labelText: 'Patient email (optional)')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: caseId,
-                      enabled: !saving && createdOrderId == null,
-                      decoration:
-                          InputDecoration(labelText: 'Case ID (optional)')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: clinicPatientId,
-                      enabled: !saving && createdOrderId == null,
-                      decoration: InputDecoration(
-                          labelText: 'Clinic patient ID (optional)')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: age,
-                      enabled: !saving && createdOrderId == null,
-                      decoration: InputDecoration(labelText: 'Age (optional)')),
-                  const SizedBox(height: 12),
-                  TextField(
-                      controller: notes,
-                      enabled: !saving && createdOrderId == null,
-                      maxLines: 3,
-                      decoration:
-                          const InputDecoration(labelText: 'Case Notes *')),
-                  const SizedBox(height: 12),
-                  const Text(
-                      'Planner review requires at least one file in each category.'),
-                  for (final entry in files.entries) ...[
-                    OutlinedButton.icon(
-                        onPressed: saving || createdOrderId != null
-                            ? null
-                            : () => pickFiles(entry.key),
-                        icon: const Icon(Icons.upload_file),
-                        label: Text('Upload ' + documentLabel(entry.key))),
-                    if (entry.value.isEmpty) const Text('No files selected'),
-                    for (final file in entry.value)
-                      ListTile(
-                          title: Text(file.name),
-                          trailing: createdOrderId != null
-                              ? null
-                              : IconButton(
-                                  icon: const Icon(Icons.close),
+                          : () {
+                              if (step == 1) {
+                                setState(() => step = 0);
+                              } else {
+                                close();
+                              }
+                            },
+                      icon: Icon(step == 0 ? Icons.close : Icons.arrow_back)),
+                Text('Create order',
+                    style: TextStyle(fontSize: phone ? 20 : 24))
+              ])),
+          if (phone)
+            Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(children: [
+                  Expanded(
+                      child: Text('1. Patient',
+                          style: TextStyle(
+                              fontWeight: step == 0
+                                  ? FontWeight.bold
+                                  : FontWeight.normal))),
+                  Expanded(
+                      child: Text('2. Case and files',
+                          style: TextStyle(
+                              fontWeight: step == 1
+                                  ? FontWeight.bold
+                                  : FontWeight.normal)))
+                ])),
+          Flexible(
+              child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                      phone ? 16 : 28, 4, phone ? 16 : 28, 16),
+                  child: wide
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                              Expanded(child: order),
+                              const SizedBox(width: 28),
+                              Expanded(child: caseSection)
+                            ])
+                      : Column(children: [
+                          if (!phone || step == 0) order,
+                          if (!phone || step == 1) caseSection
+                        ]))),
+          const Divider(height: 1),
+          Padding(
+              padding: EdgeInsets.all(phone ? 16 : 20),
+              child: phone
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: step == 0
+                          ? [
+                              FilledButton(
                                   onPressed: saving
                                       ? null
-                                      : () => setState(
-                                          () => entry.value.remove(file)))),
-                  ],
-                  if (error != null)
-                    Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text(error!,
-                            style: const TextStyle(color: Colors.red))),
-                ]))),
-        actions: [
-          TextButton(
-              onPressed: saving ? null : () => Navigator.pop(context),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: saving ? null : () => save(),
-              child: Text(saving ? 'Submitting...' : 'Submit')),
-          FilledButton(
-              onPressed: saving || !readyForReview
-                  ? null
-                  : () => save(sendForReview: true),
-              child: const Text('Submit for planner review'))
-        ]);
+                                      : () {
+                                          if (validate(patientOnly: true))
+                                            setState(() => step = 1);
+                                        },
+                                  child: const Text('Next'))
+                            ]
+                          : [review, const SizedBox(height: 12), submit])
+                  : Row(children: [
+                      TextButton(
+                          onPressed: saving ? null : close,
+                          child: const Text('Cancel')),
+                      const Spacer(),
+                      Expanded(child: submit),
+                      const SizedBox(width: 12),
+                      Expanded(flex: 2, child: review)
+                    ]))
+        ]));
+    return PopScope(
+        canPop: allowClose,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) close();
+        },
+        child: Theme(
+            data: Theme.of(context).copyWith(
+                inputDecorationTheme: Theme.of(context)
+                    .inputDecorationTheme
+                    .copyWith(contentPadding: const EdgeInsets.all(16))),
+            child: Dialog(
+                insetPadding:
+                    phone ? EdgeInsets.zero : const EdgeInsets.all(20),
+                backgroundColor: const Color(0xffe3eaec),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(phone ? 0 : 24)),
+                child: SizedBox(
+                    width: wide ? 920 : width - 40,
+                    height: phone ? MediaQuery.sizeOf(context).height : null,
+                    child: content))));
   }
+}
+
+class _DashedFileBorder extends CustomPainter {
+  const _DashedFileBorder();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..addRRect(RRect.fromRectAndRadius(
+          Offset.zero & size, const Radius.circular(10)));
+    final paint = Paint()
+      ..color = const Color(0xff8a9ca1)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (final metric in path.computeMetrics()) {
+      for (double distance = 0; distance < metric.length; distance += 8) {
+        canvas.drawPath(
+            metric.extractPath(distance, min(distance + 4, metric.length)),
+            paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class OrderDetailPage extends StatefulWidget {
@@ -1095,14 +1437,17 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         final count = int.tryParse(entry.value);
         if (count == null || count < 0) {
           if (submitting) {
-            throw ApiException('Enter a whole number of zero or more for each plan count.');
+            throw ApiException(
+                'Enter a whole number of zero or more for each plan count.');
           }
           return;
         }
         values[entry.key] = count;
       }
-      final result = await api.request('PUT',
-          '/api/orders/$orderId/plan-versions/$draftPlanVersion/quantities', values);
+      final result = await api.request(
+          'PUT',
+          '/api/orders/$orderId/plan-versions/$draftPlanVersion/quantities',
+          values);
       if (identical(planDraft, draft)) planDraft = null;
       if (mounted) {
         setState(() {
@@ -1247,7 +1592,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             as Map?)?['quantities'] as Map? ??
         {};
     final available = {
-      for (final key in batchCountKeys.where(planned.containsKey)) key: (planned[key] as int?) ?? 0
+      for (final key in batchCountKeys.where(planned.containsKey))
+        key: (planned[key] as int?) ?? 0
     };
     for (final batch in (order?['batches'] as List? ?? [])) {
       final counts = (batch as Map)['quantities'] as Map?;
@@ -2141,11 +2487,14 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         });
     final canEditVersioned = !workflowReadOnly &&
         (data['status'] != 'issue_raised' ||
-            planningIssueOpen &&
-                ['planning', 'admin'].contains(widget.role));
+            planningIssueOpen && ['planning', 'admin'].contains(widget.role));
     final canEditVersionedDocuments = const {
-      'scanner_review', 'scanner_missing', 'planner_document_review',
-      'submitted', 'planning_in_progress', 'issue_raised'
+      'scanner_review',
+      'scanner_missing',
+      'planner_document_review',
+      'submitted',
+      'planning_in_progress',
+      'issue_raised'
     }.contains(data['status']);
     final documents = (data['documents'] as List).cast<Map>().where((document) {
       final assignedCategory = document['category'];
@@ -2257,10 +2606,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     initialText: treatmentPlanNote(
                       patient: data['patient_name'] as String? ?? '',
                       doctor: doctor == '—' ? '' : doctor,
-                      clinic: (data['clinic'] as Map?)?['name'] as String? ?? '',
-                      quantities: selected == draftPlanVersion && planDraft != null
-                          ? planDraft
-                          : selectedVersion['quantities'] as Map?,
+                      clinic:
+                          (data['clinic'] as Map?)?['name'] as String? ?? '',
+                      quantities:
+                          selected == draftPlanVersion && planDraft != null
+                              ? planDraft
+                              : selectedVersion['quantities'] as Map?,
                     ),
                   ),
                 );
@@ -2272,7 +2623,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               quantities: selected == draftPlanVersion && planDraft != null
                   ? planDraft
                   : versions.firstWhere(
-                  (v) => v['version'] == selected)['quantities'] as Map?,
+                      (v) => v['version'] == selected)['quantities'] as Map?,
               editable: !workflowReadOnly &&
                   (data['status'] == 'planning_in_progress' ||
                       versionForPlanningIssue) &&
@@ -2311,7 +2662,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                           await upload;
                           rebuildMobilePage?.call();
                         },
-                  icon: Icon(video ? Icons.video_file_outlined : Icons.upload_file),
+                  icon: Icon(
+                      video ? Icons.video_file_outlined : Icons.upload_file),
                   label: Text(video ? 'Upload video' : 'Upload documents'),
                 ),
             ],

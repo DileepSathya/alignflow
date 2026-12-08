@@ -42,7 +42,8 @@ class _OrderApi extends Api {
 }
 
 void main() {
-  testWidgets('attention card opens the corresponding paginated queue', (tester) async {
+  testWidgets('attention card opens the corresponding paginated queue',
+      (tester) async {
     final api = _OrderApi();
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: AdminOrdersView(api: api, userId: 7)),
@@ -61,11 +62,15 @@ void main() {
     tester.view.physicalSize = const Size(1100, 420);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(MaterialApp(home: AdminWorkspace(
-        api: _OrderApi(), user: const {'id': 7}, onLogout: () {},
-        initialSection: 'Planning')));
+    await tester.pumpWidget(MaterialApp(
+        home: AdminWorkspace(
+            api: _OrderApi(),
+            user: const {'id': 7},
+            onLogout: () {},
+            initialSection: 'Planning')));
     await tester.pumpAndSettle();
-    final menu = find.ancestor(of: find.text('Administrator'), matching: find.byType(ListView));
+    final menu = find.ancestor(
+        of: find.text('Administrator'), matching: find.byType(ListView));
     await tester.drag(menu, const Offset(0, -400));
     await tester.pumpAndSettle();
     expect(find.text('Performance').hitTestable(), findsOneWidget);
@@ -82,7 +87,8 @@ void main() {
             body: AdminOrdersView(
                 api: api,
                 userId: 7,
-                onOverviewChanged: (data) => count = data['total_orders'] as int))));
+                onOverviewChanged: (data) =>
+                    count = data['total_orders'] as int))));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'previous patient');
     await tester.tap(find.byTooltip('Search'));
@@ -90,16 +96,21 @@ void main() {
     final queriesBeforeCreation = api.listQueries.length;
     await tester.tap(find.text('Create order'));
     await tester.pumpAndSettle();
-    expect(find.text('Upload Scan Documents'), findsOneWidget);
+    expect(find.text('Scan Documents'), findsOneWidget);
     expect(find.text('Patient ID (optional)'), findsNothing);
     expect(find.textContaining('Could not load required files'), findsNothing);
-    expect(tester.widget<FilledButton>(find.widgetWithText(
-        FilledButton, 'Submit for planner review')).onPressed, isNull);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Submit for planner review'))
+            .onPressed,
+        isNull);
     final fields = find.descendant(
-        of: find.byType(AlertDialog), matching: find.byType(TextField));
+        of: find.byType(Dialog), matching: find.byType(TextField));
     await tester.enterText(fields.at(0), 'Patient');
-    await tester.enterText(fields.at(1), '5551234');
-    final clinician = find.widgetWithText(DropdownButtonFormField<int>, 'Doctor *');
+    await tester.enterText(fields.at(1), '9876543210');
+    final clinician =
+        find.widgetWithText(DropdownButtonFormField<int>, 'Doctor');
     await tester.ensureVisible(clinician);
     await tester.tap(clinician);
     await tester.pumpAndSettle();
@@ -108,7 +119,7 @@ void main() {
     await tester.enterText(fields.last, 'Case notes');
     await tester.tap(find.text('Submit'));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
     expect(api.submitted!.containsKey('patient_id'), isFalse);
     expect(api.submitted?['clinic_id'], 2);
     expect(api.submitted?['clinician_id'], 3);
