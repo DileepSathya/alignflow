@@ -33,7 +33,7 @@ void main() {
                         padding: const EdgeInsets.all(16),
                         child: DocumentSection(
                             title: scan ? 'Scan documents' : 'Plan',
-                            count: scan ? 1 : 2,
+                            latestVersion: scan ? 1 : 2,
                             collapsed: false,
                             onToggle: () {},
                             child: Builder(builder: (context) {

@@ -25,7 +25,7 @@ void main() {
                   DocumentSection(
                       key: key,
                       title: 'Scan documents',
-                      count: 3,
+                      latestVersion: 3,
                       collapsed: true,
                       onToggle: () {},
                       child: const Text('Hidden content')),
@@ -49,7 +49,7 @@ void main() {
               body: SingleChildScrollView(
                   child: DocumentSection(
                       title: 'Plan',
-                      count: 0,
+                      latestVersion: 0,
                       collapsed: false,
                       onToggle: () {},
                       child: PlanCounts(
@@ -78,11 +78,11 @@ void main() {
         home: Scaffold(
             body: DocumentSection(
                 title: 'Scan documents',
-                count: 2,
+                latestVersion: 2,
                 collapsed: true,
                 onToggle: () {},
                 child: const Text('file contents')))));
     expect(find.text('file contents'), findsNothing);
-    expect(find.text('2'), findsOneWidget);
+    expect(find.text('Latest: V2'), findsOneWidget);
   });
 }

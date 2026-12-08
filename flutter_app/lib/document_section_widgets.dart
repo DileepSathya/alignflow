@@ -75,12 +75,12 @@ class DocumentSection extends StatelessWidget {
   const DocumentSection(
       {super.key,
       required this.title,
-      required this.count,
+      required this.latestVersion,
       required this.collapsed,
       required this.onToggle,
       required this.child});
   final String title;
-  final int count;
+  final int latestVersion;
   final bool collapsed;
   final VoidCallback onToggle;
   final Widget child;
@@ -129,7 +129,7 @@ class DocumentSection extends StatelessWidget {
                                           color: SectionTokens.tint,
                                           borderRadius:
                                               BorderRadius.circular(24)),
-                                      child: Text('$count',
+                                      child: Text(latestVersion > 0 ? 'Latest: V$latestVersion' : 'No version',
                                           style: const TextStyle(
                                               fontSize: 12,
                                               color: SectionTokens.primary))),

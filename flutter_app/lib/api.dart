@@ -126,7 +126,7 @@ class Api {
 
   Future<Map<String, dynamic>> uploadOrderFile(
       String orderId, PlatformFile file,
-      {String? checklistId, String? issueId, String? category, int? scanVersion, int? planVersion}) async {
+      {String? checklistId, String? issueId, String? category, int? scanVersion, int? planVersion, int? imageVersion}) async {
     if ((await file.length() ?? 0) > 20 * 1024 * 1024) {
       throw ApiException('File exceeds 20 MB.');
     }
@@ -140,6 +140,7 @@ class Api {
     if (category != null) request.fields['category'] = category;
     if (scanVersion != null) request.fields['scan_version'] = '$scanVersion';
     if (planVersion != null) request.fields['plan_version'] = '$planVersion';
+    if (imageVersion != null) request.fields['image_version'] = '$imageVersion';
     request.files
         .add(http.MultipartFile.fromBytes('file', bytes, filename: file.name));
     try {

@@ -1274,6 +1274,7 @@ class OrderDetailPage extends StatefulWidget {
 class _OrderDetailPageState extends State<OrderDetailPage>
     with WidgetsBindingObserver {
   int? selectedScanVersion;
+  final Map<String, int> selectedImageVersions = {};
   int? selectedPlanVersion;
   int? draftPlanVersion;
   Map<String, String>? planDraft;
@@ -1332,6 +1333,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     'required_items',
     'scan_documents',
     'plan_documents',
+    'xray_documents',
+    'photograph_documents',
     'comments',
     'issues',
   };
@@ -1873,7 +1876,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final int? version = targetVersion ??
         (category == 'scan'
             ? (selectedScanVersion ?? order?['scan_version'])
-            : (selectedPlanVersion ?? order?['plan_version']));
+            : category == 'plan' ? (selectedPlanVersion ?? order?['plan_version'])
+            : (selectedImageVersions[category] ?? order?['${category}_version'] ?? 1));
     setState(() {
       busy = true;
       error = null;
@@ -1902,7 +1906,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         final result = await widget.api.uploadOrderFile(widget.orderId, file,
             category: category,
             scanVersion: category == 'scan' ? version : null,
-            planVersion: category == 'plan' ? version : null);
+            planVersion: category == 'plan' ? version : null,
+            imageVersion: {'xray', 'photograph'}.contains(category) ? version : null);
         retryFiles.removeAt(0);
         if (mounted)
           setState(() => order = result['order'] as Map<String, dynamic>);
@@ -2499,10 +2504,10 @@ class _OrderDetailPageState extends State<OrderDetailPage>
       {bool mobilePage = false, VoidCallback? rebuildMobilePage}) {
     final isScan = category == 'scan';
     final title = documentLabel(category);
-    final versioned = category == 'scan' || category == 'plan';
+    final versioned = true;
     final versions = (data['${category}_versions'] as List? ?? []).cast<Map>();
     final latest = data['${category}_version'] as int? ?? 0;
-    final requested = isScan ? selectedScanVersion : selectedPlanVersion;
+    final requested = isScan ? selectedScanVersion : category == 'plan' ? selectedPlanVersion : selectedImageVersions[category];
     final selected =
         versions.any((v) => v['version'] == requested) ? requested! : latest;
     final planningIssueOpen = data['status'] == 'issue_raised' &&
@@ -2729,10 +2734,10 @@ class _OrderDetailPageState extends State<OrderDetailPage>
       {bool mobilePage = false, VoidCallback? rebuildMobilePage}) {
     final isScan = category == 'scan';
     final title = documentLabel(category);
-    final versioned = category == 'scan' || category == 'plan';
+    final versioned = true;
     final versions = (data['${category}_versions'] as List? ?? []).cast<Map>();
     final latest = data['${category}_version'] as int? ?? 0;
-    final requested = isScan ? selectedScanVersion : selectedPlanVersion;
+    final requested = isScan ? selectedScanVersion : category == 'plan' ? selectedPlanVersion : selectedImageVersions[category];
     final selected =
         versions.any((v) => v['version'] == requested) ? requested! : latest;
     final planningIssueOpen = data['status'] == 'issue_raised' &&
@@ -2837,7 +2842,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                           if (isScan) {
                             selectedScanVersion = value;
                           } else {
-                            selectedPlanVersion = value;
+                            if (category == 'plan') { selectedPlanVersion = value; } else { selectedImageVersions[category] = value; }
                           }
                         });
                         rebuildMobilePage?.call();
@@ -2849,7 +2854,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 canEditVersioned &&
                 data['status'] != 'cancelled' &&
                 canEditVersionedDocuments &&
-                (isScan || ['planning', 'admin'].contains(widget.role)))
+                (isScan || (category == 'plan' ? ['planning', 'admin'].contains(widget.role) : (widget.role == 'admin' || data['can_prepare_documents'] == true) && ['scanner_review', 'scanner_missing'].contains(data['status']))))
               OutlinedButton.icon(
                 onPressed: busy
                     ? null
@@ -2857,7 +2862,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         if (isScan) {
                           selectedScanVersion = null;
                         } else {
-                          selectedPlanVersion = null;
+                          if (category == 'plan') { selectedPlanVersion = null; } else { selectedImageVersions.remove(category); }
                         }
                         final operation = action(
                             'POST',
@@ -3034,7 +3039,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final section = '${category}_documents';
     return DocumentSection(
         title: isScan ? 'Scan documents' : title,
-        count: documents.length,
+        latestVersion: latest,
         collapsed: collapsedSections.contains(section),
         onToggle: () => setState(() {
               if (!collapsedSections.add(section))
@@ -3612,10 +3617,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       'Business address: ${(data['clinic'] as Map)['business_address']}'),
                 ]),
                 section: 'clinic'),
-            documentPanel(data, 'scan'),
+            panel('Case Documents', Column(children: [
+              documentPanel(data, 'scan'),
+              documentPanel(data, 'xray'),
+              documentPanel(data, 'photograph'),
+            ]), section: 'case_documents'),
             documentPanel(data, 'plan'),
-            documentPanel(data, 'xray'),
-            documentPanel(data, 'photograph'),
             panel(
                 'Comments (${(data['comments'] as List).length})',
                 Column(

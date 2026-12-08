@@ -1121,6 +1121,18 @@ def latest_scan_version(doc):
     return max((v["version"] for v in scan_versions(doc)), default=0)
 
 
+def image_versions(doc, category):
+    if doc.get(f"{category}_versions"):
+        return deepcopy(doc[f"{category}_versions"])
+    legacy = [d for d in doc.get("documents", []) if d.get("category") == category]
+    return [{"version": 1, "created_at": legacy[0].get("at", doc.get("created_at")),
+             "by": legacy[0].get("by"), "baseline": True}] if legacy else []
+
+
+def latest_image_version(doc, category):
+    return max((v["version"] for v in image_versions(doc, category)), default=0)
+
+
 def plan_versions(doc):
     if doc.get("plan_versions"):
         return deepcopy(doc["plan_versions"])
@@ -1228,6 +1240,21 @@ def create_scan_version(order_id: str, user=Depends(current_user)):
                                "Scan version created", version=version)
 
 
+@app.post("/api/orders/{order_id}/{category}-versions", status_code=201)
+def create_image_version(order_id: str, category: str, user=Depends(current_user)):
+    if category not in {"xray", "photograph"}:
+        raise HTTPException(status_code=404, detail="Document category not found")
+    doc = get_order(order_id, user)
+    if doc["status"] not in SCANNER_STEPS or (user["role"] != "admin" and not can_prepare_documents(doc, user)):
+        raise HTTPException(status_code=403, detail="An editable case and document preparer are required")
+    versions = image_versions(doc, category)
+    version = latest_image_version(doc, category) + 1
+    versions.append({"version": version, "created_at": now().isoformat(),
+                     "by": user["name"], "user_id": user["id"]})
+    return save_scanner_change(doc, {f"{category}_versions": versions}, user,
+                               f"{category} version created", version=version)
+
+
 def scan_document_ids(doc):
     linked = checklist_document_ids(doc)
     latest = latest_scan_version(doc)
@@ -1244,10 +1271,10 @@ def submit_documents(order_id: str, user=Depends(current_user)):
     files = scan_document_ids(doc)
     if not files:
         raise HTTPException(status_code=409, detail="Upload at least one Scan Document before submitting")
-    categories = {document_category(d, checklist_document_ids(doc))
-                  for d in doc.get("documents", [])}
     missing = [label for category, label in [("xray", "X-ray"), ("photograph", "Photographs")]
-               if category not in categories]
+               if not any(d.get("category") == category and
+                          d.get(f"{category}_version", 1) == latest_image_version(doc, category)
+                          for d in doc.get("documents", []))]
     if missing:
         raise HTTPException(status_code=409, detail="Upload at least one file in " + ", ".join(missing))
     previous = (doc.get("missing_request") or {}).get("scan_document_ids")
@@ -1361,6 +1388,12 @@ def public_order(doc, user=None):
         if isinstance(version.get("created_at"), datetime):
             version["created_at"] = version["created_at"].isoformat()
     result["scan_version"] = latest_scan_version(doc)
+    for category in ("xray", "photograph"):
+        result[f"{category}_versions"] = image_versions(doc, category)
+        for version in result[f"{category}_versions"]:
+            if isinstance(version.get("created_at"), datetime):
+                version["created_at"] = version["created_at"].isoformat()
+        result[f"{category}_version"] = latest_image_version(doc, category)
     result["plan_versions"] = plan_versions(doc)
     for version in result["plan_versions"]:
         if isinstance(version.get("created_at"), datetime):
@@ -2942,7 +2975,8 @@ def change_status(order_id: str, body: StatusInput, user=Depends(current_user)):
 async def upload_order_document(order_id: str, file: UploadFile = File(...), user=Depends(current_user),
                                 checklist_id: str = Form(""), issue_id: str = Form(""),
                                 category: str = Form(""), scan_version: int | None = Form(None),
-                                plan_version: int | None = Form(None)):
+                                plan_version: int | None = Form(None),
+                                image_version: int | None = Form(None)):
     doc = get_order(order_id, user)
     if doc["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Order is cancelled")
@@ -2978,6 +3012,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
             doc["status"] not in SCANNER_STEPS or
             (user["role"] != "admin" and not can_prepare_documents(doc, user))):
         raise HTTPException(status_code=403, detail="Uploads require an editable case and a document preparer")
+    if category in {"xray", "photograph"} and image_version is not None and image_version != (latest_image_version(doc, category) or 1):
+        raise HTTPException(status_code=409, detail="Only the latest image version accepts uploads; reload the case")
     is_scan = bool(checklist_id or category == "scan")
     if is_scan and doc["status"] not in SCANNER_STEPS + [
             DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]:
@@ -3021,6 +3057,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
         meta["scan_version"] = target_version
     if category == "plan":
         meta["plan_version"] = target_plan_version
+    if category in {"xray", "photograph"}:
+        meta[f"{category}_version"] = image_version or (latest_image_version(doc, category) or 1)
     if issue_id:
         meta["issue_id"] = issue_id
         if any(d.get("issue_id") == issue_id and d["name"] == filename and d.get("sha256") == checksum
@@ -3130,6 +3168,9 @@ def delete_order_document(order_id: str, document_id: str, user=Depends(current_
     if (document_category(meta, checklist_document_ids(doc)) == "scan" and
             meta.get("scan_version", 1) != latest_scan_version(doc)):
         raise HTTPException(status_code=409, detail="Historical scan versions are read-only")
+    for image_category in ("xray", "photograph"):
+        if meta.get("category") == image_category and meta.get(f"{image_category}_version", 1) != latest_image_version(doc, image_category):
+            raise HTTPException(status_code=409, detail="Historical image versions are read-only")
     if user["role"] != meta["role"] and user["role"] != "admin" and not (
             document_category(meta, checklist_document_ids(doc)) == "plan" and user["role"] == "planning"):
         raise HTTPException(status_code=403, detail="Only the uploading team can delete this document")
