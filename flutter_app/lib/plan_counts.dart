@@ -31,7 +31,7 @@ class _PlanCountsState extends State<PlanCounts> {
   late final controllers = {
     for (final name in labels.keys.where((key) => key != 'templates'))
       name: TextEditingController(
-          text: widget.quantities?[name]?.toString() ?? ''),
+          text: widget.quantities?[name]?.toString() ?? '0'),
   };
 
   @override
@@ -70,7 +70,7 @@ class _PlanCountsState extends State<PlanCounts> {
                 : null,
             icon: Icon(delta < 0 ? Icons.remove : Icons.add, size: 20)));
     final input = SizedBox(
-        width: 44,
+        width: 64,
         height: 32,
         child: TextFormField(
             controller: controller,
@@ -81,7 +81,7 @@ class _PlanCountsState extends State<PlanCounts> {
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
             decoration: InputDecoration(
                 border: InputBorder.none,
-                hintText: '—',
+                hintText: '0',
                 isDense: true,
                 contentPadding: const EdgeInsets.symmetric(vertical: 8),
                 labelText: null),
@@ -89,37 +89,24 @@ class _PlanCountsState extends State<PlanCounts> {
               setState(() {});
               changed();
             }));
-    return Container(
-        height: phone ? 56 : 64,
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(label,
+          maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12, color: Color(0xFF1B2A5A)))),
+      Container(
+        height: 54,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-            border: phone
-                ? const Border(bottom: BorderSide(color: Color(0xFFE7ECEE)))
-                : Border.all(color: const Color(0xFFCFD8DC)),
-            borderRadius: phone ? null : BorderRadius.circular(12)),
-        child: phone
-            ? Row(children: [
-                Expanded(child: Text(label)),
-                button(-1),
-                input,
-                button(1)
-              ])
-            : Row(children: [
-                Expanded(
-                    child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Text(label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12)),
-                      input
-                    ])),
+            border: Border.all(color: const Color(0xFFCFD8DC)),
+            borderRadius: BorderRadius.circular(12)),
+        child: Row(children: [
                 button(-1),
                 const SizedBox(width: 4),
+                Expanded(child: Center(child: input)),
+                const SizedBox(width: 4),
                 button(1)
-              ]));
+              ])),
+    ]);
   }
 
   @override
@@ -135,29 +122,24 @@ class _PlanCountsState extends State<PlanCounts> {
                       fontWeight: FontWeight.w700,
                       color: Color(0xFF5B6B72))),
               const SizedBox(height: 10),
-              if (phone)
-                Container(
-                    decoration: BoxDecoration(
-                        border: Border.all(color: const Color(0xFFCFD8DC)),
-                        borderRadius: BorderRadius.circular(12)),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                        children:
-                            names.map((name) => field(name, true)).toList()))
-              else
+              if (c.maxWidth >= 540)
                 Row(children: [
                   for (var i = 0; i < names.length; i++) ...[
                     if (i > 0) const SizedBox(width: 16),
                     Expanded(child: field(names[i], false))
                   ]
-                ]),
+                ])
+              else
+                Column(children: [for (final name in names)
+                  Padding(padding: const EdgeInsets.only(bottom: 12),
+                    child: field(name, true))]),
             ]));
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (widget.quantities?['templates'] != null)
             Text('Templates (combined): ${widget.quantities?['templates']}'),
-          group('TEMPLATES', ['upper_templates', 'lower_templates']),
-          group('ALIGNERS & RETAINERS',
-              ['upper_aligners', 'lower_aligners', 'retainers']),
+          group('TEMPLATES & RETAINERS',
+              ['upper_templates', 'lower_templates', 'retainers']),
+          group('ALIGNERS', ['upper_aligners', 'lower_aligners']),
         ]);
       });
 }
