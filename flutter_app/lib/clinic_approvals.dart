@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'api.dart';
-import 'marketing_page.dart';
+import 'add_clinic_dialog.dart';
 
 class ClinicApprovals extends StatefulWidget {
   final Api api;
@@ -129,8 +129,14 @@ class _ClinicApprovalsState extends State<ClinicApprovals> {
                     onPressed: () async {
                       final saved = await showDialog<bool>(
                           context: context,
-                          builder: (_) => ClinicDialog(api: widget.api));
-                      if (saved == true) refresh();
+                          barrierDismissible: false,
+                          builder: (_) => AddClinicDialog(api: widget.api));
+                      if (saved == true && mounted) {
+                        await refresh();
+                        if (mounted)
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Clinic added')));
+                      }
                     },
                     icon: const Icon(Icons.add),
                     label: const Text('Add clinic')))),

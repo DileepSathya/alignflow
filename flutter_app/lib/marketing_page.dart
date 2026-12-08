@@ -1,4 +1,5 @@
 import 'branding.dart';
+import 'add_clinic_dialog.dart';
 import 'role_shell.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
@@ -67,7 +68,8 @@ class _MarketingPageState extends State<MarketingPage> {
 
   Future<void> refreshOrderCount() async {
     try {
-      final result = await widget.api.request('GET', '/api/orders?page=1&limit=1');
+      final result =
+          await widget.api.request('GET', '/api/orders?page=1&limit=1');
       final count = result['total'] as int;
       SidebarCounts.set(widget.api, 'marketing_orders', count);
       if (mounted) setState(() => orderCount = count);
@@ -77,8 +79,16 @@ class _MarketingPageState extends State<MarketingPage> {
   Future<void> edit([Map<String, dynamic>? clinic]) async {
     final saved = await showDialog<bool>(
         context: context,
-        builder: (_) => ClinicDialog(api: widget.api, clinic: clinic));
-    if (saved == true) refresh();
+        barrierDismissible: clinic != null,
+        builder: (_) => clinic == null
+            ? AddClinicDialog(api: widget.api)
+            : ClinicDialog(api: widget.api, clinic: clinic));
+    if (saved == true) {
+      await refresh();
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Clinic saved')));
+    }
   }
 
   Future<void> delete(Map<String, dynamic> clinic) async {
@@ -178,9 +188,7 @@ class _MarketingPageState extends State<MarketingPage> {
         color: Colors.white,
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Padding(
-              padding: EdgeInsets.all(20),
-              child: BrandLogo()),
+          const Padding(padding: EdgeInsets.all(20), child: BrandLogo()),
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Container(
@@ -254,8 +262,8 @@ class _MarketingPageState extends State<MarketingPage> {
                             ? const Color(0xFFBCE2DE)
                             : DemoStyle.surface2,
                         borderRadius: BorderRadius.circular(20)),
-                    child:
-                        Text('${count ?? '—'}', style: const TextStyle(fontSize: 11))),
+                    child: Text('${count ?? '—'}',
+                        style: const TextStyle(fontSize: 11))),
                 selected: section == name,
                 onTap: () {
                   if (MediaQuery.sizeOf(context).width < 900)
@@ -290,7 +298,8 @@ class _MarketingPageState extends State<MarketingPage> {
                     user: widget.user,
                     onTotalChanged: (value) {
                       if (mounted && orderCount != value) {
-                        SidebarCounts.set(widget.api, 'marketing_orders', value);
+                        SidebarCounts.set(
+                            widget.api, 'marketing_orders', value);
                         setState(() => orderCount = value);
                       }
                     })
@@ -403,8 +412,7 @@ class _MarketingPageState extends State<MarketingPage> {
                                                                 'CLINIC'))),
                                                     Expanded(
                                                         flex: 2,
-                                                        child:
-                                                            Text('DOCTORS')),
+                                                        child: Text('DOCTORS')),
                                                     Expanded(
                                                         flex: 3,
                                                         child: Text('CONTACT')),
@@ -494,14 +502,23 @@ class _ClinicRowState extends State<ClinicRow> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(widget.clinic['contact_number'] as String? ?? ''),
+                            Text(widget.clinic['contact_number'] as String? ??
+                                ''),
                             if (widget.clinic['email'] != null)
                               Text(widget.clinic['email'] as String,
                                   style: const TextStyle(
                                       fontSize: 11, color: Colors.grey)),
                           ])),
                   Expanded(
-                      flex: 2, child: Text([widget.clinic['business_address'], widget.clinic['city'], widget.clinic['state']].whereType<String>().where((value) => value.isNotEmpty).join(', '))),
+                      flex: 2,
+                      child: Text([
+                        widget.clinic['business_address'],
+                        widget.clinic['city'],
+                        widget.clinic['state']
+                      ]
+                          .whereType<String>()
+                          .where((value) => value.isNotEmpty)
+                          .join(', '))),
                   SizedBox(
                       width: 140,
                       child: hovered
@@ -576,7 +593,8 @@ class _ClinicianFields {
     name.text = value?['name'] as String? ?? '';
     mobile.text = value?['mobile_number'] as String? ?? '';
     email.text = value?['email'] as String? ?? '';
-    role.text = value == null ? '' : value['clinical_role'] as String? ?? 'doctor';
+    role.text =
+        value == null ? '' : value['clinical_role'] as String? ?? 'doctor';
   }
 
   Map<String, dynamic> toJson() => {
@@ -655,7 +673,8 @@ class _ClinicDialogState extends State<ClinicDialog> {
           'Use 2-30 letters, digits, dots, underscores or hyphens for the admin username.');
       return;
     }
-    if (needsAdmin && (adminPassword.text.trim().isEmpty || adminPassword.text.length < 8)) {
+    if (needsAdmin &&
+        (adminPassword.text.trim().isEmpty || adminPassword.text.length < 8)) {
       setState(() =>
           error = 'Clinic admin password must have at least 8 characters.');
       return;
@@ -790,7 +809,8 @@ class _ClinicDialogState extends State<ClinicDialog> {
                         IconButton(
                             tooltip: 'Remove doctor',
                             icon: const Icon(Icons.delete_outline),
-                            onPressed: saving || clinician.hasLogin ||
+                            onPressed: saving ||
+                                    clinician.hasLogin ||
                                     (needsAdmin &&
                                         clinician == clinicians.first)
                                 ? null
@@ -811,7 +831,8 @@ class _ClinicDialogState extends State<ClinicDialog> {
                         keyboardType: TextInputType.emailAddress,
                         decoration: const InputDecoration(
                             labelText: 'Doctor email (optional)')),
-                    if (widget.clinic != null && !clinician.hasLogin &&
+                    if (widget.clinic != null &&
+                        !clinician.hasLogin &&
                         !(needsAdmin && clinician == clinicians.first)) ...[
                       TextField(
                           controller: clinician.username,
@@ -831,10 +852,12 @@ class _ClinicDialogState extends State<ClinicDialog> {
                             labelText: 'Doctor designation')),
                   ],
                   TextButton.icon(
-                        onPressed: saving ? null : () =>
-                            setState(() => clinicians.add(_ClinicianFields())),
-                        icon: const Icon(Icons.add),
-                        label: const Text('Add doctor')),
+                      onPressed: saving
+                          ? null
+                          : () => setState(
+                              () => clinicians.add(_ClinicianFields())),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add doctor')),
                   if (error != null)
                     Padding(
                         padding: const EdgeInsets.only(top: 12),
