@@ -82,11 +82,19 @@ void main() {
     await tester.enterText(fields.at(0), '1');
     await tester.enterText(fields.at(1), '2');
     await tester.enterText(fields.at(2), '2');
-    await tester.enterText(fields.at(3), '0');
     await tester.enterText(fields.at(4), 'REF-1');
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(find.byType(FilledButton).first).onPressed,
         isNotNull);
+    await tester.enterText(fields.at(3), '1');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(find.byType(FilledButton).first).onPressed,
+        isNull);
+    await tester.enterText(fields.at(3), '');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FilledButton).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Dispatch batch 1?'), findsOneWidget);
   });
 
   testWidgets('Wide web keeps a long batch list beside a full-height packing card', (tester) async {

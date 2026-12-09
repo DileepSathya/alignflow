@@ -448,6 +448,8 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
       key: TextEditingController(),
   };
   final referenceNumber = TextEditingController();
+  int? packedValue(String text, dynamic expected) =>
+      text.trim().isEmpty && expected == 0 ? 0 : int.tryParse(text);
   Map<String, dynamic>? order;
   String? error;
   bool busy = false;
@@ -485,7 +487,8 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
     final packed = counted
         ? {
             for (final entry in packedCounts.entries.where((entry) => (batch?['quantities'] as Map).containsKey(entry.key)))
-              entry.key: int.parse(entry.value.text)
+              entry.key: packedValue(entry.value.text,
+                  (batch?['quantities'] as Map)[entry.key])!
           }
         : <String, int>{};
     final clinic = order!['clinic'] as Map? ?? {};
@@ -649,7 +652,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
     final counted = expectedCounts != null;
     final packedValues = {
       for (final entry in packedCounts.entries)
-        entry.key: int.tryParse(entry.value.text)
+        entry.key: packedValue(entry.value.text, expectedCounts?[entry.key])
     };
     final countsMatch = counted &&
         expectedCounts.entries.every((entry) => packedValues[entry.key] == entry.value);
