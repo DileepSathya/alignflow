@@ -42,19 +42,19 @@ String orderStatusLabel(Object? status) =>
 String batchLabel(Map order, int number) {
   final batches = order['batches'] as List;
   final batch = batches[number - 1];
-  return 'Batch $number/${batches.length} ·${batch['quantity']} aligners ·${orderStatusLabel(batch['status'])}';
+  return 'Batch $number/${batches.length} Â·${batch['quantity']} aligners Â·${orderStatusLabel(batch['status'])}';
 }
 
 String assignedClinicianName(Map order) {
   final clinicianId = order['clinician_id'];
   final clinicians = (order['clinic'] as Map?)?['clinicians'] as List?;
-  if (clinicianId == null || clinicians == null) return '—';
+  if (clinicianId == null || clinicians == null) return 'â€”';
   for (final clinician in clinicians) {
     if (clinician is Map && clinician['clinician_id'] == clinicianId) {
-      return clinician['name']?.toString() ?? '—';
+      return clinician['name']?.toString() ?? 'â€”';
     }
   }
-  return '—';
+  return 'â€”';
 }
 
 const issueRecipients = {
@@ -567,7 +567,7 @@ class _OrdersPageState extends State<OrdersPage> {
                                         return ListTile(
                                             onTap: () => openOrder(order),
                                             title: Text(
-                                                '${order['order_id']}  •  ${order['patient_name']}',
+                                                '${order['order_id']}  â€¢  ${order['patient_name']}',
                                                 style: const TextStyle(
                                                     fontWeight:
                                                         FontWeight.w600)),
@@ -579,7 +579,7 @@ class _OrdersPageState extends State<OrdersPage> {
                                       }))))),
       if (total > 25)
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          Text('$total orders  •  page $page'),
+          Text('$total orders  â€¢  page $page'),
           IconButton(
               onPressed: page > 1 ? () => refresh(newPage: page - 1) : null,
               icon: const Icon(Icons.chevron_left)),
@@ -905,7 +905,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                           builder: (_, snap) => Text(snap.hasError
                               ? 'Size unavailable'
                               : snap.data == null
-                                  ? 'Reading size…'
+                                  ? 'Reading sizeâ€¦'
                                   : '${(snap.data! / 1024).toStringAsFixed(1)} KB')),
                       trailing: IconButton(
                           icon: const Icon(Icons.close),
@@ -1004,7 +1004,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text([clinic['contact_number'], clinic['email']]
                 .where((v) => v != null && v.toString().isNotEmpty)
-                .join(' · '))),
+                .join(' Â· '))),
       const SizedBox(height: 12),
       DropdownButtonFormField<int>(
           key: fieldKeys[1],
@@ -1071,8 +1071,8 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                               Text(entry.value.isEmpty
                                   ? 'No files yet'
                                   : entry.key == 'photograph'
-                                      ? '✓ ${entry.value.length} photos'
-                                      : '✓ ${entry.value.length} ${entry.value.length == 1 ? 'file' : 'files'}'),
+                                      ? 'âœ“ ${entry.value.length} photos'
+                                      : 'âœ“ ${entry.value.length} ${entry.value.length == 1 ? 'file' : 'files'}'),
                               if (activeCategory == entry.key) ...[
                                 const LinearProgressIndicator(),
                                 Text(
@@ -1507,7 +1507,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       duration: const Duration(seconds: 5),
       content: Text(
-          'Requesting batch $number ·$quantity ${quantity == 1 ? 'aligner' : 'aligners'}'),
+          'Requesting batch $number Â·$quantity ${quantity == 1 ? 'aligner' : 'aligners'}'),
       action: SnackBarAction(
           label: 'Undo',
           onPressed: () {
@@ -1626,26 +1626,35 @@ class _OrderDetailPageState extends State<OrderDetailPage>
 
   Future<void> approveCountedPlan() async {
     await showBatchCountsDialog(context,
-      batchNumber: 1, available: availablePlanCounts(), allocated: batchOffsets([]).first,
-      onSubmit: (counts) => saveCountedBatch('/api/orders/${widget.orderId}/status', {
-        'status': 'clinician_approved', 'quantities': counts,
-        if (batchNumber != null) 'batch_number': batchNumber,
-      }));
+        batchNumber: 1,
+        available: availablePlanCounts(),
+        allocated: batchOffsets([]).first,
+        onSubmit: (counts) =>
+            saveCountedBatch('/api/orders/${widget.orderId}/status', {
+              'status': 'clinician_approved',
+              'quantities': counts,
+              if (batchNumber != null) 'batch_number': batchNumber,
+            }));
   }
 
   Future<void> requestCountedBatch(int number) async {
     final available = availablePlanCounts();
     if (available.values.any((value) => value < 0)) {
-      setState(() => error = 'Plan quantities are below quantities already allocated.');
+      setState(() =>
+          error = 'Plan quantities are below quantities already allocated.');
       return;
     }
     await showBatchCountsDialog(context,
-      batchNumber: number, available: available,
-      allocated: batchOffsets(order?['batches'] as List? ?? []).last,
-      onSubmit: (counts) => saveCountedBatch('/api/orders/${widget.orderId}/request-batch', {
-        'batch_number': number, 'quantities': counts,
-      }));
+        batchNumber: number,
+        available: available,
+        allocated: batchOffsets(order?['batches'] as List? ?? []).last,
+        onSubmit: (counts) =>
+            saveCountedBatch('/api/orders/${widget.orderId}/request-batch', {
+              'batch_number': number,
+              'quantities': counts,
+            }));
   }
+
   Future<void> approvePlan() async {
     final total = (order?['pending_aligner_quantity'] ??
         order?['aligner_quantity']) as int?;
@@ -1760,7 +1769,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                             TextField(
                                 keyboardType: TextInputType.number,
                                 decoration: InputDecoration(
-                                    labelText: 'Number of batches (1–$total)'),
+                                    labelText:
+                                        'Number of batches (1â€“$total)'),
                                 onChanged: (value) => update(() {
                                       count = int.tryParse(value);
                                       final length = count != null &&
@@ -1800,7 +1810,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     actions: [
                       if (mode == 'batches')
                         Text(
-                            'Allocated: $allocated / $total ·${allocated <= total ? 'Remaining: ${total - allocated}' : 'Exceeds by: ${allocated - total}'}'),
+                            'Allocated: $allocated / $total Â·${allocated <= total ? 'Remaining: ${total - allocated}' : 'Exceeds by: ${allocated - total}'}'),
                       TextButton(
                           onPressed: () => Navigator.pop(context),
                           child: const Text('Cancel')),
@@ -1880,8 +1890,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final int? version = targetVersion ??
         (category == 'scan'
             ? (selectedScanVersion ?? order?['scan_version'])
-            : category == 'plan' ? (selectedPlanVersion ?? order?['plan_version'])
-            : (selectedImageVersions[category] ?? order?['${category}_version'] ?? 1));
+            : category == 'plan'
+                ? (selectedPlanVersion ?? order?['plan_version'])
+                : (selectedImageVersions[category] ??
+                    order?['${category}_version'] ??
+                    1));
     setState(() {
       busy = true;
       error = null;
@@ -1911,7 +1924,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             category: category,
             scanVersion: category == 'scan' ? version : null,
             planVersion: category == 'plan' ? version : null,
-            imageVersion: {'xray', 'photograph'}.contains(category) ? version : null);
+            imageVersion:
+                {'xray', 'photograph'}.contains(category) ? version : null);
         retryFiles.removeAt(0);
         if (mounted)
           setState(() => order = result['order'] as Map<String, dynamic>);
@@ -2163,7 +2177,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           ListTile(
             leading: Icon(expanded ? Icons.expand_more : Icons.chevron_right),
             title: Text(
-                'Issue #${item['number']} ·${isOpen ? 'Open' : 'Resolved'}'),
+                'Issue #${item['number']} Â·${isOpen ? 'Open' : 'Resolved'}'),
             trailing: (item['unread'] ?? 0) > 0 ? unreadBadge(item) : null,
             onTap: () => setState(() => issueExpansion[id] = !expanded),
           ),
@@ -2176,7 +2190,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(item['text'] as String),
-                      subtitle: Text('${item['by']} → $recipient'),
+                      subtitle: Text('${item['by']} â†’ $recipient'),
                       trailing: !workflowReadOnly &&
                               isOpen &&
                               item['can_resolve'] == true
@@ -2191,7 +2205,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                     PopupMenuItem(
                                         value: false,
                                         child: Text(
-                                            'Clarification only ·resume interrupted stage')),
+                                            'Clarification only Â·resume interrupted stage')),
                                     PopupMenuItem(
                                         value: true,
                                         child: Text('Plan revision required')),
@@ -2211,7 +2225,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                   {'raised_to': team})),
                     if (item['resolved_by'] != null)
                       Text(
-                          'Resolved by ${item['resolved_by']} ·${item['requires_plan_revision'] == true ? 'Plan revision required' : 'Clarification only'}'),
+                          'Resolved by ${item['resolved_by']} Â·${item['requires_plan_revision'] == true ? 'Plan revision required' : 'Clarification only'}'),
                     issueDiscussion(item, data),
                   ]),
             ),
@@ -2280,7 +2294,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               dense: true,
               title: Text(reply['text'] as String),
               subtitle:
-                  Text('${reply['by']} ·${activityTimestamp(reply['at'])}'),
+                  Text('${reply['by']} Â·${activityTimestamp(reply['at'])}'),
             );
           }),
         if (!workflowReadOnly && issue['resolved_at'] == null) ...[
@@ -2424,7 +2438,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final clock = [time.hour, time.minute, time.second]
         .map((part) => part.toString().padLeft(2, '0'))
         .join(':');
-    return '$date ·$clock';
+    return '$date Â·$clock';
   }
 
   String activityStatus(Object value) =>
@@ -2470,12 +2484,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     contentPadding: EdgeInsets.zero,
                     title: Text(entry['action'].toString()),
                     subtitle: Text([
-                      '${actor['name'] ?? 'Unknown user'} ·'
+                      '${actor['name'] ?? 'Unknown user'} Â·'
                           '${activityTimestamp(entry['at'])}',
                       if (next != null)
                         previous == null
                             ? activityStatus(next)
-                            : '${activityStatus(previous)} → '
+                            : '${activityStatus(previous)} â†’ '
                                 '${activityStatus(next)}',
                       if (details['assignee'] != null)
                         'Assigned to ${details['assignee']}',
@@ -2511,7 +2525,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final versioned = true;
     final versions = (data['${category}_versions'] as List? ?? []).cast<Map>();
     final latest = data['${category}_version'] as int? ?? 0;
-    final requested = isScan ? selectedScanVersion : category == 'plan' ? selectedPlanVersion : selectedImageVersions[category];
+    final requested = isScan
+        ? selectedScanVersion
+        : category == 'plan'
+            ? selectedPlanVersion
+            : selectedImageVersions[category];
     final selected =
         versions.any((v) => v['version'] == requested) ? requested! : latest;
     final planningIssueOpen = data['status'] == 'issue_raised' &&
@@ -2618,7 +2636,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               canEditVersioned &&
               data['status'] != 'cancelled' &&
               canEditVersionedDocuments &&
-              (isScan || (category == 'plan' ? ['planning', 'admin'].contains(widget.role) : (widget.role == 'admin' || data['can_prepare_documents'] == true) && ['scanner_review', 'scanner_missing'].contains(data['status']))))
+              (isScan ||
+                  (category == 'plan'
+                      ? ['planning', 'admin'].contains(widget.role)
+                      : (widget.role == 'admin' ||
+                              data['can_prepare_documents'] == true) &&
+                          ['scanner_review', 'scanner_missing']
+                              .contains(data['status']))))
             OutlinedButton.icon(
               onPressed: busy
                   ? null
@@ -2654,7 +2678,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     version: selectedVersion['version'] as int?,
                     initialText: treatmentPlanNote(
                       patient: data['patient_name'] as String? ?? '',
-                      doctor: doctor == '—' ? '' : doctor,
+                      doctor: doctor == 'â€”' ? '' : doctor,
                       clinic:
                           (data['clinic'] as Map?)?['name'] as String? ?? '',
                       quantities:
@@ -2683,7 +2707,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             ),
           if (versions.isNotEmpty && documents.isEmpty)
             Text('No documents in V$selected.'),
-          if (selected != latest) const Text('Historical version ·read-only'),
+          if (selected != latest) const Text('Historical version Â·read-only'),
         ],
         for (final document in documents) documentTile(data, document),
         if (documents.isEmpty && versions.isEmpty) const Text('No files yet'),
@@ -2747,7 +2771,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final versioned = true;
     final versions = (data['${category}_versions'] as List? ?? []).cast<Map>();
     final latest = data['${category}_version'] as int? ?? 0;
-    final requested = isScan ? selectedScanVersion : category == 'plan' ? selectedPlanVersion : selectedImageVersions[category];
+    final requested = isScan
+        ? selectedScanVersion
+        : category == 'plan'
+            ? selectedPlanVersion
+            : selectedImageVersions[category];
     final selected =
         versions.any((v) => v['version'] == requested) ? requested! : latest;
     final planningIssueOpen = data['status'] == 'issue_raised' &&
@@ -2852,7 +2880,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                           if (isScan) {
                             selectedScanVersion = value;
                           } else {
-                            if (category == 'plan') { selectedPlanVersion = value; } else { selectedImageVersions[category] = value; }
+                            if (category == 'plan') {
+                              selectedPlanVersion = value;
+                            } else {
+                              selectedImageVersions[category] = value;
+                            }
                           }
                         });
                         rebuildMobilePage?.call();
@@ -2864,7 +2896,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 canEditVersioned &&
                 data['status'] != 'cancelled' &&
                 canEditVersionedDocuments &&
-                (isScan || (category == 'plan' ? ['planning', 'admin'].contains(widget.role) : (widget.role == 'admin' || data['can_prepare_documents'] == true) && ['scanner_review', 'scanner_missing'].contains(data['status']))))
+                (isScan ||
+                    (category == 'plan'
+                        ? ['planning', 'admin'].contains(widget.role)
+                        : (widget.role == 'admin' ||
+                                data['can_prepare_documents'] == true) &&
+                            ['scanner_review', 'scanner_missing']
+                                .contains(data['status']))))
               OutlinedButton.icon(
                 onPressed: busy
                     ? null
@@ -2872,7 +2910,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         if (isScan) {
                           selectedScanVersion = null;
                         } else {
-                          if (category == 'plan') { selectedPlanVersion = null; } else { selectedImageVersions.remove(category); }
+                          if (category == 'plan') {
+                            selectedPlanVersion = null;
+                          } else {
+                            selectedImageVersions.remove(category);
+                          }
                         }
                         final operation = action(
                             'POST',
@@ -2902,7 +2944,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       version: selectedVersion['version'] as int?,
                       initialText: treatmentPlanNote(
                         patient: data['patient_name'] as String? ?? '',
-                        doctor: doctor == '—' ? '' : doctor,
+                        doctor: doctor == 'â€”' ? '' : doctor,
                         clinic:
                             (data['clinic'] as Map?)?['name'] as String? ?? '',
                         quantities:
@@ -2951,7 +2993,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             ),
           if (versions.isNotEmpty && documents.isEmpty)
             Text('No documents in V$selected.'),
-          if (selected != latest) const Text('Historical version ·read-only'),
+          if (selected != latest) const Text('Historical version Â·read-only'),
         ],
         if (uploadCategory == category && uploadingName != null)
           ListTile(
@@ -3076,7 +3118,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         builder: (context, c) => FileCard(
                 name: name,
                 meta:
-                    '${video ? 'Video' : image ? 'Image' : 'Document'} · Uploaded by ${document['by']} (${document['role']})',
+                    '${video ? 'Video' : image ? 'Image' : 'Document'} Â· Uploaded by ${document['by']} (${document['role']})',
                 icon: video
                     ? Icons.videocam_outlined
                     : image
@@ -3124,7 +3166,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     return ListTile(
       title: Text(document['name'] as String),
       subtitle: Text('Uploaded by ${document['by']} (${document['role']})'
-          '${unclassified ? ' • Needs classification' : ''}'),
+          '${unclassified ? ' â€¢ Needs classification' : ''}'),
       onTap: () => downloadFile(document),
       trailing: unclassified && widget.role == 'admin'
           ? PopupMenuButton<String>(
@@ -3208,6 +3250,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     );
   }
 
+  final dispatchController = ExpansibleController();
   Widget panel(String title, Widget child, {String? section}) {
     final icon = switch (section) {
       'patient' => Icons.person_outline,
@@ -3414,8 +3457,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final requestLabel = counted
         ? 'Request batch $requestNumber'
         : incremental
-            ? 'Request batch $requestNumber ·$remaining remaining'
-            : 'Request batch $requestNumber ·$requestQuantity ${requestQuantity == 1 ? 'aligner' : 'aligners'}';
+            ? 'Request batch $requestNumber Â·$remaining remaining'
+            : 'Request batch $requestNumber Â·$requestQuantity ${requestQuantity == 1 ? 'aligner' : 'aligners'}';
     final alignerVersions = (data?['aligner_versions'] as List? ?? []);
     final viewedVersion =
         selectedAlignerVersion ?? data?['aligner_version'] as int?;
@@ -3467,14 +3510,53 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             label: Text(requestLabel),
           ),
         );
+
+    Widget dispatchQuantities(int index) {
+      final batch = batches![index] as Map;
+      final quantities = batch['quantities'] as Map?;
+      Widget row(String label, String upper, String lower) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: [
+            Expanded(child: Text(label)),
+            Expanded(child: Text(upper, textAlign: TextAlign.center)),
+            Expanded(child: Text(lower, textAlign: TextAlign.center))
+          ]));
+      String arch(String key) {
+        final count = quantities?[key];
+        final range = alignerRange(key, count as int?, offsets[index]);
+        return '${count ?? '—'}${range == null ? '' : '\n$range'}';
+      }
+
+      return Padding(
+          padding: const EdgeInsets.all(16),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Batch ${index + 1}',
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text(orderStatusLabel(batch['status'])),
+            if (batch['status'] != 'dispatch_completed')
+              const Text('Awaiting dispatch'),
+            if (quantities != null) ...[
+              row('', 'Upper', 'Lower'),
+              if (quantities.containsKey('templates'))
+                Text('Templates (combined): ${quantities['templates']}')
+              else
+                row('Templates', '${quantities['upper_templates'] ?? '—'}',
+                    '${quantities['lower_templates'] ?? '—'}'),
+              row('Aligners', arch('upper_aligners'), arch('lower_aligners')),
+              Text('Retainers: ${quantities['retainers'] ?? '—'}'),
+            ] else
+              Text('Aligners: ${batch['quantity'] ?? '—'}'),
+          ]));
+    }
+
     final Widget batchesCard = batches == null || batches.isEmpty
         ? const SizedBox.shrink()
-        : Card(
-            child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+        : Column(children: [
+            Card(
+                child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(children: [
                       Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -3482,123 +3564,43 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                 style: TextStyle(
                                     fontSize: 16, fontWeight: FontWeight.w700)),
                             Text(
-                                '${batches.where((b) => b['status'] == 'dispatch_completed').length} of ${batches.length} dispatched',
-                                style: const TextStyle(
-                                    fontSize: 12, color: DemoStyle.muted)),
+                                '${batches.where((b) => b['status'] == 'dispatch_completed').length} of ${batches.length} dispatched'),
                           ]),
-                      for (var i = 0; i < batches.length; i++)
-                        Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: Material(
-                              color: i + 1 == requestNumber && canRequestBatch
-                                  ? const Color(0xFFFFFAF0)
-                                  : Colors.white,
-                              shape: RoundedRectangleBorder(
-                                  side: BorderSide(
-                                      color: i + 1 == requestNumber &&
-                                              canRequestBatch
-                                          ? const Color(0xFFB77300)
-                                          : DemoStyle.line),
-                                  borderRadius: BorderRadius.circular(12)),
-                              child: ListTile(
-                                leading: Icon(
-                                    batches[i]['status'] == 'dispatch_completed'
-                                        ? Icons.check_circle
-                                        : Icons.schedule,
-                                    color: batches[i]['status'] ==
-                                            'dispatch_completed'
-                                        ? DemoStyle.accent
-                                        : const Color(0xFFB77300)),
-                                title: Text(
-                                    'Batch ${i + 1} of ${batches.length}',
-                                    style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600)),
-                                subtitle: Text(counted
-                                    ? formatBatchCounts(
-                                        batches[i]['quantities'] as Map?,
-                                        offsets[i])
-                                    : '${batches[i]['quantity']} ${batches[i]['quantity'] == 1 ? 'aligner' : 'aligners'}'),
-                                trailing: i + 1 == requestNumber &&
-                                        canRequestBatch
-                                    ? TextButton(
-                                        onPressed:
-                                            busy || pendingRequestNumber != null
-                                                ? null
-                                                : () => counted
-                                                    ? requestCountedBatch(i + 1)
-                                                    : queueBatchRequest(
-                                                        i + 1,
-                                                        batches[i]['quantity']
-                                                            as int),
-                                        child: const Text('Request batch'))
-                                    : Icon(
-                                        batches[i]['status'] ==
-                                                'dispatch_completed'
-                                            ? Icons.check
-                                            : Icons.chevron_right,
-                                        size: 18),
-                                onTap: busy || savedIssueId != null
-                                    ? null
-                                    : () =>
-                                        setState(() => selectedBatch = i + 1),
-                              ),
-                            )),
-                    ])));
-    final Widget mobileBatches = batches == null || batches.isEmpty
-        ? const SizedBox.shrink()
-        : SizedBox(
-            height: 94,
-            child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: batches.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, i) {
-                  final batch = batches[i] as Map;
-                  final awaiting = const {'awaiting_batch_request', 'upcoming'}
-                      .contains(batch['status']);
-                  return InkWell(
-                    onTap: busy
-                        ? null
-                        : () => setState(() => selectedBatch = i + 1),
-                    child: Container(
-                        width: 112,
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                            color: awaiting
-                                ? const Color(0xFFFFFAF0)
-                                : Colors.white,
-                            border: Border.all(
-                                color: awaiting
-                                    ? const Color(0xFFB77300)
-                                    : i + 1 == number
-                                        ? DemoStyle.accent
-                                        : DemoStyle.line),
-                            borderRadius: BorderRadius.circular(12)),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Batch ${i + 1}',
-                                  style: const TextStyle(fontSize: 12)),
-                              Text(
-                                  '${batch['quantity']} ${batch['quantity'] == 1 ? 'aligner' : 'aligners'}',
-                                  style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700)),
-                              Expanded(
-                                  child: Text(orderStatusLabel(batch['status']),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                          fontSize: 11,
-                                          color: awaiting
-                                              ? const Color(0xFF855000)
-                                              : batch['status'] == 'qc_approved'
-                                                  ? const Color(0xFF17693E)
-                                                  : DemoStyle.muted))),
-                            ])),
-                  );
-                }));
+                      for (var i = batches.length - 1; i >= 0; i--)
+                        ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('Batch ${i + 1}'),
+                            subtitle:
+                                Text(orderStatusLabel(batches[i]['status'])),
+                            trailing: i + 1 == requestNumber && canRequestBatch
+                                ? TextButton(
+                                    onPressed: busy ||
+                                            pendingRequestNumber != null
+                                        ? null
+                                        : () => counted
+                                            ? requestCountedBatch(i + 1)
+                                            : queueBatchRequest(i + 1,
+                                                batches[i]['quantity'] as int),
+                                    child: const Text('Request batch'))
+                                : const Icon(Icons.chevron_right),
+                            onTap: busy || savedIssueId != null
+                                ? null
+                                : () {
+                                    setState(() => selectedBatch = i + 1);
+                                    dispatchController.expand();
+                                  }),
+                    ]))),
+            Card(
+                child: ExpansionTile(
+                    controller: dispatchController,
+                    initiallyExpanded: false,
+                    title: const Text('Dispatch'),
+                    children: [
+                  for (var i = batches.length - 1; i >= 0; i--)
+                    dispatchQuantities(i)
+                ])),
+          ]);
+    final Widget mobileBatches = batchesCard;
     final sectionWidgets = data == null
         ? <Widget>[]
         : <Widget>[
@@ -3606,13 +3608,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 'patient & Casenotes',
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Name: ${data['patient_name']}'),
-                  Text('Patient ID: ${data['patient_id'] ?? '—'}'),
-                  Text('Case ID: ${data['case_id'] ?? '—'}'),
+                  Text('Patient ID: ${data['patient_id'] ?? 'â€”'}'),
+                  Text('Case ID: ${data['case_id'] ?? 'â€”'}'),
                   Text(
-                      'Clinic patient ID: ${data['clinic_patient_id'] ?? '—'}'),
-                  Text('Mobile: ${data['patient_mobile_number'] ?? '—'}'),
-                  Text('Email: ${data['patient_email'] ?? '—'}'),
-                  Text('Age: ${data['age'] ?? '—'}'),
+                      'Clinic patient ID: ${data['clinic_patient_id'] ?? 'â€”'}'),
+                  Text('Mobile: ${data['patient_mobile_number'] ?? 'â€”'}'),
+                  Text('Email: ${data['patient_email'] ?? 'â€”'}'),
+                  Text('Age: ${data['age'] ?? 'â€”'}'),
                   const Divider(height: 16, thickness: 1),
                   Text('Case notes: ${data['notes'] ?? ''}'),
                   if (widget.role == 'marketing')
@@ -3628,40 +3630,65 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                   Text('Name: ${(data['clinic'] as Map)['name']}'),
                   Text('Doctor: ${assignedClinicianName(data)}'),
                   Text('Contact: ${(data['clinic'] as Map)['contact']}'),
-                  Text('Email: ${(data['clinic'] as Map)['email'] ?? '—'}'),
+                  Text('Email: ${(data['clinic'] as Map)['email'] ?? 'â€”'}'),
                   Text(
                       'Business address: ${(data['clinic'] as Map)['business_address']}'),
                 ]),
                 section: 'clinic'),
-            panel('Case Documents', LayoutBuilder(builder: (context, constraints) {
-              final columns = constraints.maxWidth >= 780 ? 3 : constraints.maxWidth >= 520 ? 2 : 1;
+            panel('Case Documents',
+                LayoutBuilder(builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 780
+                  ? 3
+                  : constraints.maxWidth >= 520
+                      ? 2
+                      : 1;
               const categories = ['scan', 'xray', 'photograph'];
-              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Wrap(spacing: 12, runSpacing: 12, children: [
-                  for (final category in categories)
-                    SizedBox(width: (constraints.maxWidth - 12 * (columns - 1)) / columns,
-                      child: Card(
-                        color: selectedCaseDocument == category ? const Color(0xFFE6F2F2) : null,
-                        child: InkWell(
-                          onTap: () => setState(() => selectedCaseDocument = category),
-                          child: Padding(padding: const EdgeInsets.all(16), child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(category == 'scan' ? 'Scan documents' : documentLabel(category),
-                                  style: const TextStyle(fontWeight: FontWeight.bold)),
-                              const SizedBox(height: 8),
-                              Text((data['${category}_version'] as int? ?? 0) > 0
-                                  ? 'Latest: V${data['${category}_version']}' : 'No version'),
-                            ]),
+              return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(spacing: 12, runSpacing: 12, children: [
+                      for (final category in categories)
+                        SizedBox(
+                          width: (constraints.maxWidth - 12 * (columns - 1)) /
+                              columns,
+                          child: Card(
+                            color: selectedCaseDocument == category
+                                ? const Color(0xFFE6F2F2)
+                                : null,
+                            child: InkWell(
+                              onTap: () => setState(
+                                  () => selectedCaseDocument = category),
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                          category == 'scan'
+                                              ? 'Scan documents'
+                                              : documentLabel(category),
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.bold)),
+                                      const SizedBox(height: 8),
+                                      Text((data['${category}_version']
+                                                      as int? ??
+                                                  0) >
+                                              0
+                                          ? 'Latest: V${data['${category}_version']}'
+                                          : 'No version'),
+                                    ]),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                ]),
-                if (selectedCaseDocument != null) ...[
-                  const SizedBox(height: 16),
-                  documentPanel(data, selectedCaseDocument!, mobilePage: true),
-                ],
-              ]);
+                    ]),
+                    if (selectedCaseDocument != null) ...[
+                      const SizedBox(height: 16),
+                      documentPanel(data, selectedCaseDocument!,
+                          mobilePage: true),
+                    ],
+                  ]);
             }), section: 'case_documents'),
             documentPanel(data, 'plan'),
             panel(
@@ -3674,7 +3701,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       for (final item in data['comments'] as List)
                         ListTile(
                             title: Text(item['text'] as String),
-                            subtitle: Text('${item['by']} • ${item['at']}')),
+                            subtitle: Text('${item['by']} â€¢ ${item['at']}')),
                       if (!workflowReadOnly &&
                           !['admin', 'clinician'].contains(widget.role))
                         TextField(
@@ -3838,7 +3865,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                             height: 6),
                                                         DemoStatusPill(
                                                             label:
-                                                                '${(data['batches'] as List?)?.isNotEmpty == true ? 'Batch ${data['current_batch']} ·' : ''}${orderStatusLabel(data['status'])}',
+                                                                '${(data['batches'] as List?)?.isNotEmpty == true ? 'Batch ${data['current_batch']} Â·' : ''}${orderStatusLabel(data['status'])}',
                                                             color: const {
                                                               'qc_approved',
                                                               'dispatch_completed'
@@ -3907,12 +3934,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                             const SizedBox(height: 8),
                                             if (compact)
                                               Text(
-                                                  '$viewedQuantity aligners ·Planner: ${(data['assigned_planner'] as Map?)?['name'] ?? '—'}',
+                                                  '$viewedQuantity aligners Â·Planner: ${(data['assigned_planner'] as Map?)?['name'] ?? 'â€”'}',
                                                   style: const TextStyle(
                                                       fontSize: 13,
                                                       color: DemoStyle.muted)),
                                             Text(
-                                                'Created ${activityTimestamp(data['created_at'])} by ${(data['created_by'] as Map?)?['name'] ?? 'Unknown user'} ·Modified ${activityTimestamp(data['updated_at'])}',
+                                                'Created ${activityTimestamp(data['created_at'])} by ${(data['created_by'] as Map?)?['name'] ?? 'Unknown user'} Â·Modified ${activityTimestamp(data['updated_at'])}',
                                                 style: const TextStyle(
                                                     fontSize: 12,
                                                     color: DemoStyle.muted)),
@@ -3928,7 +3955,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                 selectedAlignerVersion !=
                                                     data['aligner_version'])
                                               const Text(
-                                                  'Viewing an older version ·read only'),
+                                                  'Viewing an older version Â·read only'),
                                             if (error != null)
                                               Text(error!,
                                                   style: const TextStyle(
@@ -4060,14 +4087,6 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                             .circle_outlined)),
                                           ]))),
                               if (compact) mobileBatches,
-                              if (compact &&
-                                  counted &&
-                                  number != null &&
-                                  batches != null &&
-                                  number > 0 &&
-                                  number <= batches.length)
-                                Text(
-                                    'Batch $number · ${formatBatchCounts(batches[number - 1]['quantities'] as Map?, offsets[number - 1])}'),
                               if (compact)
                                 sectionListCard
                               else if (MediaQuery.sizeOf(context).width < 1024)
@@ -4354,6 +4373,6 @@ String formatBatchCounts(Map? counts, Map<String, int> allocated) {
     return range == null ? '${counts[key]}' : '${counts[key]} ($range)';
   }
 
-  return '${counts.containsKey('templates') ? "Templates ${counts['templates']}" : "Upper templates ${counts['upper_templates']} · Lower templates ${counts['lower_templates']}"}  |  Upper ${arch('upper_aligners')}  |  '
+  return '${counts.containsKey('templates') ? "Templates ${counts['templates']}" : "Upper templates ${counts['upper_templates']} Â· Lower templates ${counts['lower_templates']}"}  |  Upper ${arch('upper_aligners')}  |  '
       'Lower ${arch('lower_aligners')}  |  Retainers ${counts['retainers']}';
 }
