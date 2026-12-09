@@ -1,0 +1,294 @@
+{
+  "base_url": "http://localhost:8080",
+  "users": {
+    "marketing": ["mark_1", "mark_2"],
+    "scanner": ["scan_1", "scan_2"],
+    "planning": ["plan_1", "plan_2"],
+    "production": ["prod_1", "prod_2"],
+    "dispatch": ["dispatch_1", "dispatch_2"]
+  },
+  "clinics": [
+    {
+      "clinic_name": "Smile Dental",
+      "contact_number": "9876543210",
+      "business_address": "12 Main Road",
+      "state": "Maharashtra",
+      "city": "Pune",
+      "admin_name": "Dr. Sam",
+      "admin_username": "smile_admin",
+      "email": "smile@example.com",
+      "clinicians": [
+        {
+          "name": "Dr. Sam",
+          "username": "smile_admin",
+          "clinical_role": "doctor"
+        },
+        {
+          "name": "Dr. Aditi",
+          "clinical_role": "doctor"
+        },
+        {
+          "name": "Dr. Nikhil",
+          "clinical_role": "doctor"
+        }
+      ]
+    },
+    {
+      "clinic_name": "Bright Dental",
+      "contact_number": "9876543211",
+      "business_address": "24 Park Street",
+      "state": "Karnataka",
+      "city": "Bengaluru",
+      "admin_name": "Dr. Priya",
+      "admin_username": "bright_admin",
+      "email": "bright@example.com",
+      "clinicians": [
+        {
+          "name": "Dr. Priya",
+          "username": "bright_admin",
+          "clinical_role": "doctor"
+        },
+        {
+          "name": "Dr. Kiran",
+          "clinical_role": "doctor"
+        },
+        {
+          "name": "Dr. Neha",
+          "clinical_role": "doctor"
+        }
+      ]
+    },
+    {
+      "clinic_name": "Pearl Dental",
+      "contact_number": "9876543212",
+      "business_address": "36 Lake Road",
+      "state": "Telangana",
+      "city": "Hyderabad",
+      "admin_name": "Dr. Arjun",
+      "admin_username": "pearl_admin",
+      "email": "pearl@example.com",
+      "clinicians": [
+        {
+          "name": "Dr. Arjun",
+          "username": "pearl_admin",
+          "clinical_role": "doctor"
+        },
+        {
+          "name": "Dr. Kavya",
+          "clinical_role": "doctor"
+        },
+        {
+          "name": "Dr. Rahul",
+          "clinical_role": "doctor"
+        }
+      ]
+    },
+    {
+      "clinic_name": "Care Dental",
+      "contact_number": "9876543213",
+      "business_address": "48 Temple Road",
+      "state": "Tamil Nadu",
+      "city": "Chennai",
+      "admin_name": "Dr. Meera",
+      "admin_username": "care_admin",
+      "email": "care@example.com",
+      "clinicians": [
+        {
+          "name": "Dr. Meera",
+          "username": "care_admin",
+          "clinical_role": "doctor"
+        },
+        {
+          "name": "Dr. Dev",
+          "clinical_role": "doctor"
+        },
+        {
+          "name": "Dr. Anjali",
+          "clinical_role": "doctor"
+        }
+      ]
+    }
+  ],
+  "patients": [
+    {
+      "patient_name": "Test Aarav Sharma",
+      "age": 24,
+      "clinic_admin_username": "smile_admin",
+      "doctor_name": "Dr. Sam",
+      "clinic_patient_id": "DEMO-PATIENT-001",
+      "request_id": "demo-patient-order-001",
+      "notes": "Synthetic test case: upper and lower alignment assessment."
+    },
+    {
+      "patient_name": "Test Diya Patel",
+      "age": 28,
+      "clinic_admin_username": "smile_admin",
+      "doctor_name": "Dr. Aditi",
+      "clinic_patient_id": "DEMO-PATIENT-002",
+      "request_id": "demo-patient-order-002",
+      "notes": "Synthetic test case: upper arch crowding assessment."
+    },
+    {
+      "patient_name": "Test Rohan Mehta",
+      "age": 32,
+      "clinic_admin_username": "smile_admin",
+      "doctor_name": "Dr. Nikhil",
+      "clinic_patient_id": "DEMO-PATIENT-003",
+      "request_id": "demo-patient-order-003",
+      "notes": "Synthetic test case: lower arch spacing assessment."
+    },
+    {
+      "patient_name": "Test Ananya Rao",
+      "age": 21,
+      "clinic_admin_username": "smile_admin",
+      "doctor_name": "Dr. Sam",
+      "clinic_patient_id": "DEMO-PATIENT-004",
+      "request_id": "demo-patient-order-004",
+      "notes": "Synthetic test case: bite alignment assessment."
+    },
+    {
+      "patient_name": "Test Vivaan Shah",
+      "age": 35,
+      "clinic_admin_username": "smile_admin",
+      "doctor_name": "Dr. Aditi",
+      "clinic_patient_id": "DEMO-PATIENT-005",
+      "request_id": "demo-patient-order-005",
+      "notes": "Synthetic test case: anterior spacing assessment."
+    },
+    {
+      "patient_name": "Test Ishita Nair",
+      "age": 26,
+      "clinic_admin_username": "bright_admin",
+      "doctor_name": "Dr. Priya",
+      "clinic_patient_id": "DEMO-PATIENT-006",
+      "request_id": "demo-patient-order-006",
+      "notes": "Synthetic test case: upper arch alignment assessment."
+    },
+    {
+      "patient_name": "Test Arjun Das",
+      "age": 30,
+      "clinic_admin_username": "bright_admin",
+      "doctor_name": "Dr. Kiran",
+      "clinic_patient_id": "DEMO-PATIENT-007",
+      "request_id": "demo-patient-order-007",
+      "notes": "Synthetic test case: lower arch crowding assessment."
+    },
+    {
+      "patient_name": "Test Meera Singh",
+      "age": 23,
+      "clinic_admin_username": "bright_admin",
+      "doctor_name": "Dr. Neha",
+      "clinic_patient_id": "DEMO-PATIENT-008",
+      "request_id": "demo-patient-order-008",
+      "notes": "Synthetic test case: dental rotation assessment."
+    },
+    {
+      "patient_name": "Test Kabir Joshi",
+      "age": 29,
+      "clinic_admin_username": "bright_admin",
+      "doctor_name": "Dr. Priya",
+      "clinic_patient_id": "DEMO-PATIENT-009",
+      "request_id": "demo-patient-order-009",
+      "notes": "Synthetic test case: upper and lower spacing assessment."
+    },
+    {
+      "patient_name": "Test Sara Khan",
+      "age": 27,
+      "clinic_admin_username": "bright_admin",
+      "doctor_name": "Dr. Kiran",
+      "clinic_patient_id": "DEMO-PATIENT-010",
+      "request_id": "demo-patient-order-010",
+      "notes": "Synthetic test case: general aligner assessment."
+    },
+    {
+      "patient_name": "Test Aditya Verma",
+      "age": 31,
+      "clinic_admin_username": "pearl_admin",
+      "doctor_name": "Dr. Arjun",
+      "clinic_patient_id": "DEMO-PATIENT-011",
+      "request_id": "demo-patient-order-011",
+      "notes": "Synthetic test case: upper anterior crowding assessment."
+    },
+    {
+      "patient_name": "Test Riya Kapoor",
+      "age": 22,
+      "clinic_admin_username": "pearl_admin",
+      "doctor_name": "Dr. Kavya",
+      "clinic_patient_id": "DEMO-PATIENT-012",
+      "request_id": "demo-patient-order-012",
+      "notes": "Synthetic test case: lower anterior spacing assessment."
+    },
+    {
+      "patient_name": "Test Siddharth Iyer",
+      "age": 34,
+      "clinic_admin_username": "pearl_admin",
+      "doctor_name": "Dr. Rahul",
+      "clinic_patient_id": "DEMO-PATIENT-013",
+      "request_id": "demo-patient-order-013",
+      "notes": "Synthetic test case: bite relationship assessment."
+    },
+    {
+      "patient_name": "Test Pooja Menon",
+      "age": 25,
+      "clinic_admin_username": "pearl_admin",
+      "doctor_name": "Dr. Arjun",
+      "clinic_patient_id": "DEMO-PATIENT-014",
+      "request_id": "demo-patient-order-014",
+      "notes": "Synthetic test case: upper arch spacing assessment."
+    },
+    {
+      "patient_name": "Test Kunal Desai",
+      "age": 38,
+      "clinic_admin_username": "pearl_admin",
+      "doctor_name": "Dr. Kavya",
+      "clinic_patient_id": "DEMO-PATIENT-015",
+      "request_id": "demo-patient-order-015",
+      "notes": "Synthetic test case: lower arch alignment assessment."
+    },
+    {
+      "patient_name": "Test Nisha Reddy",
+      "age": 29,
+      "clinic_admin_username": "care_admin",
+      "doctor_name": "Dr. Meera",
+      "clinic_patient_id": "DEMO-PATIENT-016",
+      "request_id": "demo-patient-order-016",
+      "notes": "Synthetic test case: anterior alignment assessment."
+    },
+    {
+      "patient_name": "Test Varun Bhat",
+      "age": 33,
+      "clinic_admin_username": "care_admin",
+      "doctor_name": "Dr. Dev",
+      "clinic_patient_id": "DEMO-PATIENT-017",
+      "request_id": "demo-patient-order-017",
+      "notes": "Synthetic test case: upper and lower crowding assessment."
+    },
+    {
+      "patient_name": "Test Sneha Pillai",
+      "age": 24,
+      "clinic_admin_username": "care_admin",
+      "doctor_name": "Dr. Anjali",
+      "clinic_patient_id": "DEMO-PATIENT-018",
+      "request_id": "demo-patient-order-018",
+      "notes": "Synthetic test case: dental spacing assessment."
+    },
+    {
+      "patient_name": "Test Akash Gupta",
+      "age": 36,
+      "clinic_admin_username": "care_admin",
+      "doctor_name": "Dr. Meera",
+      "clinic_patient_id": "DEMO-PATIENT-019",
+      "request_id": "demo-patient-order-019",
+      "notes": "Synthetic test case: dental rotation assessment."
+    },
+    {
+      "patient_name": "Test Tara Bose",
+      "age": 28,
+      "clinic_admin_username": "care_admin",
+      "doctor_name": "Dr. Dev",
+      "clinic_patient_id": "DEMO-PATIENT-020",
+      "request_id": "demo-patient-order-020",
+      "notes": "Synthetic test case: general alignment assessment."
+    }
+  ]
+}

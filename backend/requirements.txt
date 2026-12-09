@@ -5,3 +5,4 @@ pydantic-settings>=2.5,<3
 pymongo>=4.10,<5
 python-multipart>=0.0.12,<1
 PyYAML>=6.0,<7
+requests
