@@ -448,6 +448,10 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
       key: TextEditingController(),
   };
   final referenceNumber = TextEditingController();
+  final courierName = TextEditingController();
+  String? courierAgent;
+  String get courier => courierAgent == 'Others'
+      ? courierName.text.trim() : courierAgent ?? '';
   int? packedValue(String text, dynamic expected) =>
       text.trim().isEmpty && expected == 0 ? 0 : int.tryParse(text);
   Map<String, dynamic>? order;
@@ -474,6 +478,8 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
             controller.clear();
           }
           referenceNumber.clear();
+          courierAgent = null;
+          courierName.clear();
         });
     } catch (e) {
       if (mounted) setState(() => error = '$e');
@@ -499,7 +505,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                 content: Text(
                     '${order!['order_id']} · ${clinic['name'] ?? ''}\n${counted ? batchCountSummary({
                             'quantities': packed
-                          }) : '$quantity aligners'}\nRef: ${referenceNumber.text.trim()}'),
+                          }) : '$quantity aligners'}\nCourier: $courier\nRef: ${referenceNumber.text.trim()}'),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(dialogContext, false),
@@ -523,7 +529,8 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
               'packed_quantities': packed
             else
               'aligner_count': quantity,
-            'reference_number': referenceNumber.text.trim()
+            'reference_number': referenceNumber.text.trim(),
+            'courier_agent': courier,
           });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -613,6 +620,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
       controller.dispose();
     }
     referenceNumber.dispose();
+    courierName.dispose();
     super.dispose();
   }
 
@@ -627,6 +635,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
               'quantity': order!['aligner_quantity'],
               'status': order!['status'],
               'dispatch_reference_number': order!['dispatch_reference_number'],
+              'courier_agent': order!['courier_agent'],
               'dispatched_count': order!['dispatched_count'],
               'dispatched_at': order!['dispatched_at'],
               'dispatched_by': order!['dispatched_by'],
@@ -668,6 +677,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
         expected != null &&
         (counted ? countsMatch : entered == expected) &&
         referenceNumber.text.trim().isNotEmpty &&
+        courier.isNotEmpty &&
         address.isNotEmpty &&
         phone.isNotEmpty &&
         '${clinic['name'] ?? ''}'.trim().isNotEmpty;
@@ -782,6 +792,8 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                       Text(
                           'Reference no.: ${schedule[viewed]['dispatch_reference_number'] ?? '—'}'),
                       Text(
+                          'Courier agent: ${schedule[viewed]['courier_agent'] ?? '—'}'),
+                      Text(
                           'Dispatched by: ${schedule[viewed]['dispatched_by'] ?? '—'}'),
                       Text(
                           'Dispatched at: ${schedule[viewed]['dispatched_at'] ?? '—'}'),
@@ -883,6 +895,20 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                               ? '2. Items packed'
                               : '2. No. of Aligners packed',
                           style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        value: courierAgent,
+                        decoration: const InputDecoration(labelText: 'Courier agent (required)'),
+                        items: const ['Maruthi', 'DTDC', 'Delhivery', 'APSRTC', 'TGSRTC', 'Others']
+                            .map((name) => DropdownMenuItem(value: name, child: Text(name))).toList(),
+                        onChanged: (value) => setState(() => courierAgent = value),
+                      ),
+                      if (courierAgent == 'Others') TextField(
+                        controller: courierName,
+                        maxLength: 100,
+                        decoration: const InputDecoration(labelText: 'Courier name (required)'),
+                        onChanged: (_) => setState(() {}),
+                      ),
                       const SizedBox(height: 12),
                       LayoutBuilder(builder: (context, constraints) {
                         if (counted) {

@@ -2002,6 +2002,16 @@ def order_detail(order_id: str, user=Depends(current_user)):
 
 
 class DispatchInput(BaseModel):
+    courier_agent: str = Field(min_length=1, max_length=100)
+
+    @field_validator("courier_agent")
+    @classmethod
+    def valid_courier_agent(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Enter a courier name")
+        return value
+
     batch_number: int = Field(ge=1)
     aligner_count: int | None = Field(None, ge=0, strict=True)
     packed_quantities: PlanQuantitiesInput | None = None
@@ -2132,7 +2142,8 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
         submitted_count = (body.packed_quantities.upper_aligners + body.packed_quantities.lower_aligners
                            if body.packed_quantities else body.aligner_count)
         submitted_packed = body.packed_quantities.model_dump() if body.packed_quantities else None
-        if (shipment.get("dispatch_reference_number") != body.reference_number or
+        if (shipment.get("courier_agent") != body.courier_agent or
+                shipment.get("dispatch_reference_number") != body.reference_number or
                 shipment.get("dispatched_count") != submitted_count or
                 shipment.get("packed_quantities") != submitted_packed):
             raise HTTPException(409, "Batch is already dispatched")
@@ -2178,6 +2189,7 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
                      **({"packed_quantities": body.packed_quantities.model_dump()}
                         if body.packed_quantities else {}),
                      dispatch_reference_number=body.reference_number,
+                     courier_agent=body.courier_agent,
                      shipping_details=shipping_snapshot,
                      dispatched_at=timestamp, dispatched_by=user["name"])
         fields["batches"] = batches
@@ -2194,6 +2206,7 @@ def complete_dispatch(order_id: str, body: DispatchInput, user=Depends(current_u
             fields["status"] = batches[order.get("current_batch", 1) - 1]["status"]
     else:
         fields.update(status="dispatch_completed", dispatched_count=packed_count,
+                      courier_agent=body.courier_agent,
                       dispatch_reference_number=body.reference_number,
                       shipping_details=shipping_snapshot,
                       dispatched_at=timestamp, dispatched_by=user["name"])
