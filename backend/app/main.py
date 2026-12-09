@@ -1371,6 +1371,7 @@ def public_order(doc, user=None):
     result["production_progress"] = production_progress(doc)
     if user:
         result["workflow_read_only"] = not has_workflow_access(doc, user)
+        result["can_prepare_documents"] = can_prepare_documents(doc, user)
     result["can_approve_revision"] = bool(user and can_approve_revision(doc, user))
     result["planner_assignment_open"] = doc.get("status") in PLANNER_ASSIGNMENT_STEPS
     if doc.get("aligner_quantity") is not None:

@@ -31,6 +31,11 @@ void main() {
   });
   testWidgets('shows remaining and overage while controlling approval',
       (tester) async {
+    tester.view.resetPhysicalSize();
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
             body: Builder(
@@ -62,13 +67,18 @@ void main() {
 
     await tester.enterText(find.byType(TextFormField).first, '4');
     await tester.pump();
-    expect(find.text('Exceeds by 2'), findsOneWidget);
+    expect(find.text('Exceeds by 2 · 2 available'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
         isNull);
   });
 
   testWidgets('later batch previews edits and discards cancelled counts',
       (tester) async {
+    tester.view.resetPhysicalSize();
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final allocated = {'upper_aligners': 10, 'lower_aligners': 8};
     await tester.pumpWidget(MaterialApp(
         home: Builder(
@@ -85,17 +95,19 @@ void main() {
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
       final fields = find.byType(TextFormField);
-      await tester.enterText(fields.at(1), '6');
-      await tester.enterText(fields.at(2), '4');
+      await tester.enterText(fields.at(0), '6');
+      await tester.enterText(fields.at(1), '4');
       await tester.pump();
-      expect(find.text('U11–U16  |  Remaining 6'), findsOneWidget);
-      expect(find.text('L9–L12  |  Remaining 6'), findsOneWidget);
-      await tester.enterText(fields.at(2), '11');
+      expect(find.text('U11–U16 · Remaining 6'), findsOneWidget);
+      expect(find.text('L9–L12 · Remaining 6'), findsOneWidget);
+      await tester.enterText(fields.at(1), '11');
       await tester.pumpAndSettle();
-      expect(find.text('Exceeds by 1'), findsOneWidget);
+      expect(find.text('Exceeds by 1 · 10 available'), findsOneWidget);
       expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
           isNull);
       await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard'));
       await tester.pumpAndSettle();
     }
   });

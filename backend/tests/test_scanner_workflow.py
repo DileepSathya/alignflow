@@ -17,6 +17,13 @@ ADMIN = {'id': 1, 'name': 'Admin', 'role': 'admin'}
 PLANNER = {'id': 20, 'name': 'Planner', 'role': 'planning'}
 
 class ScannerTests(unittest.TestCase):
+    def test_document_preparation_permission_survives_mutation_response(self):
+        for user in (SCANNER, MARKETING, ADMIN):
+            with self.subTest(role=user['role']):
+                response = main.create_image_version(self.doc['order_id'], 'xray', user)
+                self.assertIn('can_prepare_documents', response['order'])
+                self.assertEqual(response['order']['can_prepare_documents'],
+                                 main.can_prepare_documents(self.doc, user))
     def setUp(self):
         self.doc = {'_id': 'test', 'order_id': 'ORD-000001', 'status': 'scanner_review',
                     'updated_at': main.now(), 'documents': [], 'history': [],

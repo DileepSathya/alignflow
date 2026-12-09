@@ -1,5 +1,5 @@
 {
-  "base_url": "http://localhost:8080",
+  "base_url": "http://localhost:8000",
   "users": {
     "marketing": ["mark_1", "mark_2"],
     "scanner": ["scan_1", "scan_2"],

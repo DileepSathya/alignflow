@@ -1613,36 +1613,39 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     return available;
   }
 
-  Future<void> approveCountedPlan() async {
-    final counts = await showBatchCountsDialog(context,
-        batchNumber: 1,
-        available: availablePlanCounts(),
-        allocated: batchOffsets([]).first);
-    if (counts == null || !mounted) return;
-    await action('POST', '/api/orders/${widget.orderId}/status', {
-      'status': 'clinician_approved',
-      'quantities': counts,
+  Future<void> saveCountedBatch(String path, Map<String, dynamic> body) async {
+    if (planDraft != null) await flushPlanCounts(submitting: true);
+    final result = await widget.api.request('POST', path, body);
+    if (!mounted) return;
+    setState(() {
+      order = result['order'] as Map<String, dynamic>;
+      selectedBatch = null;
+      error = null;
     });
+  }
+
+  Future<void> approveCountedPlan() async {
+    await showBatchCountsDialog(context,
+      batchNumber: 1, available: availablePlanCounts(), allocated: batchOffsets([]).first,
+      onSubmit: (counts) => saveCountedBatch('/api/orders/${widget.orderId}/status', {
+        'status': 'clinician_approved', 'quantities': counts,
+        if (batchNumber != null) 'batch_number': batchNumber,
+      }));
   }
 
   Future<void> requestCountedBatch(int number) async {
     final available = availablePlanCounts();
     if (available.values.any((value) => value < 0)) {
-      setState(() =>
-          error = 'Plan quantities are below quantities already allocated.');
+      setState(() => error = 'Plan quantities are below quantities already allocated.');
       return;
     }
-    final counts = await showBatchCountsDialog(context,
-        batchNumber: number,
-        available: available,
-        allocated: batchOffsets(order?['batches'] as List? ?? []).last);
-    if (counts == null || !mounted) return;
-    await action('POST', '/api/orders/${widget.orderId}/request-batch', {
-      'batch_number': number,
-      'quantities': counts,
-    });
+    await showBatchCountsDialog(context,
+      batchNumber: number, available: available,
+      allocated: batchOffsets(order?['batches'] as List? ?? []).last,
+      onSubmit: (counts) => saveCountedBatch('/api/orders/${widget.orderId}/request-batch', {
+        'batch_number': number, 'quantities': counts,
+      }));
   }
-
   Future<void> approvePlan() async {
     final total = (order?['pending_aligner_quantity'] ??
         order?['aligner_quantity']) as int?;
@@ -2615,7 +2618,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               canEditVersioned &&
               data['status'] != 'cancelled' &&
               canEditVersionedDocuments &&
-              (isScan || ['planning', 'admin'].contains(widget.role)))
+              (isScan || (category == 'plan' ? ['planning', 'admin'].contains(widget.role) : (widget.role == 'admin' || data['can_prepare_documents'] == true) && ['scanner_review', 'scanner_missing'].contains(data['status']))))
             OutlinedButton.icon(
               onPressed: busy
                   ? null
@@ -2689,7 +2692,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             (!versioned || canEditVersionedDocuments) &&
             (!versioned || versions.isNotEmpty && selected == latest) &&
             (versioned
-                ? (isScan || ['planning', 'admin'].contains(widget.role))
+                ? (isScan ||
+                    (category == 'plan'
+                        ? ['planning', 'admin'].contains(widget.role)
+                        : (widget.role == 'admin' ||
+                                data['can_prepare_documents'] == true) &&
+                            ['scanner_review', 'scanner_missing']
+                                .contains(data['status'])))
                 : (widget.role == 'admin' ||
                         data['can_prepare_documents'] == true) &&
                     ['scanner_review', 'scanner_missing']
@@ -2967,7 +2976,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             (!versioned || canEditVersionedDocuments) &&
             (!versioned || versions.isNotEmpty && selected == latest) &&
             (versioned
-                ? (isScan || ['planning', 'admin'].contains(widget.role))
+                ? (isScan ||
+                    (category == 'plan'
+                        ? ['planning', 'admin'].contains(widget.role)
+                        : (widget.role == 'admin' ||
+                                data['can_prepare_documents'] == true) &&
+                            ['scanner_review', 'scanner_missing']
+                                .contains(data['status'])))
                 : (widget.role == 'admin' ||
                         data['can_prepare_documents'] == true) &&
                     ['scanner_review', 'scanner_missing']
