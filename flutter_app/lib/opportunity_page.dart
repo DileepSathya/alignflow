@@ -504,10 +504,9 @@ class _OpportunityPageState extends State<OpportunityPage> {
                                 alignment: Alignment.centerLeft,
                                 child: OpportunityStatus(
                                     row['status'] == 'client'))),
-                        Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 16),
-                            child: OutlinedButton(
+                        tableCell(
+                            row,
+                            OutlinedButton(
                                 style: OutlinedButton.styleFrom(
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 14),
@@ -519,11 +518,14 @@ class _OpportunityPageState extends State<OpportunityPage> {
                       ]),
               ])));
   Widget tableCell(Map<String, dynamic> row, Widget child) => MouseRegion(
+      cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => hoveredRow = row['opportunity_id'] as int),
       onExit: (_) => setState(() => hoveredRow = null),
-      child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          child: child));
+      child: InkWell(
+          onTap: () => open(row),
+          child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              child: child)));
   Widget mobileCard(Map<String, dynamic> row) => Material(
       color: Colors.white,
       clipBehavior: Clip.antiAlias,

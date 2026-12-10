@@ -163,16 +163,24 @@ class Api {
   }
 
   Future<Map<String, dynamic>> addOpportunityPhoto(int id, Uint8List bytes,
-      {Map<String, dynamic>? capture}) async {
+          {Map<String, dynamic>? capture}) =>
+      addOpportunityPhotos(id, [bytes],
+          captures: [if (capture != null) capture]);
+
+  Future<Map<String, dynamic>> addOpportunityPhotos(
+      int id, List<Uint8List> photos,
+      {List<Map<String, dynamic>> captures = const []}) async {
     final request = http.MultipartRequest(
         'POST', Uri.parse('$serverAddress/api/opportunities/$id/photos'))
       ..headers.addAll(authHeaders)
       ..fields['payload'] = jsonEncode({
-        'platform': capture == null ? 'web' : 'android',
-        'captures': [if (capture != null) capture],
+        'platform': captures.isEmpty ? 'web' : 'android',
+        'captures': captures,
       })
-      ..files.add(http.MultipartFile.fromBytes('files', bytes,
-          filename: 'clinic-photo'));
+      ..files.addAll([
+        for (final bytes in photos)
+          http.MultipartFile.fromBytes('files', bytes, filename: 'clinic-photo')
+      ]);
     final response = await http.Response.fromStream(await request.send())
         .timeout(const Duration(minutes: 2));
     final body = jsonDecode(response.body) as Map<String, dynamic>;

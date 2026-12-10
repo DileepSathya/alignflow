@@ -13,35 +13,60 @@ class OpportunityPhotoService {
   static bool get android =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  static String capacityMessage(int remaining) =>
+      'Only $remaining ${remaining == 1 ? 'file' : 'files'} allowed.';
+
+  static void validateCount(int count, int remaining) {
+    if (count > remaining) {
+      throw PlatformException(
+          code: 'capacity', message: capacityMessage(remaining));
+    }
+  }
+
   static Future<OpportunityPhoto?> pick() async {
+    final photos = await pickMany(remaining: 1);
+    return photos.isEmpty ? null : photos.first;
+  }
+
+  static Future<List<OpportunityPhoto>> pickMany(
+      {required int remaining}) async {
+    if (remaining <= 0) {
+      throw PlatformException(code: 'capacity', message: capacityMessage(0));
+    }
     if (android) {
       final result = await _channel.invokeMapMethod<String, dynamic>('capture');
-      if (result == null) return null;
-      return OpportunityPhoto(result['bytes'] as Uint8List, {
-        'latitude': result['latitude'],
-        'longitude': result['longitude'],
-        'captured_at': DateTime.fromMillisecondsSinceEpoch(
-                result['captured_at'] as int,
-                isUtc: true)
-            .toIso8601String(),
-      });
+      if (result == null) return [];
+      return [
+        OpportunityPhoto(result['bytes'] as Uint8List, {
+          'latitude': result['latitude'],
+          'longitude': result['longitude'],
+          'captured_at': DateTime.fromMillisecondsSinceEpoch(
+                  result['captured_at'] as int,
+                  isUtc: true)
+              .toIso8601String(),
+        })
+      ];
     }
     final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['jpg', 'jpeg', 'png', 'webp']);
-    if (result.isEmpty) return null;
-    final file = result.single;
-    const limit = 12 * 1024 * 1024;
-    if ((await file.length() ?? 0) > limit) {
-      throw PlatformException(
-          code: 'size', message: 'Each photo must be 12 MB or smaller.');
+    // Reject the whole selection before reading or uploading any file.
+    validateCount(result.length, remaining);
+    final photos = <OpportunityPhoto>[];
+    for (final file in result) {
+      const limit = 12 * 1024 * 1024;
+      if ((await file.length() ?? 0) > limit) {
+        throw PlatformException(
+            code: 'size', message: 'Each photo must be 12 MB or smaller.');
+      }
+      final bytes = await file.readAsBytes();
+      if (bytes.length > limit) {
+        throw PlatformException(
+            code: 'size', message: 'Each photo must be 12 MB or smaller.');
+      }
+      photos.add(OpportunityPhoto(bytes));
     }
-    final bytes = await file.readAsBytes();
-    if (bytes.length > limit) {
-      throw PlatformException(
-          code: 'size', message: 'Each photo must be 12 MB or smaller.');
-    }
-    return OpportunityPhoto(bytes);
+    return photos;
   }
 
   static Future<void> settings(String code) => _channel.invokeMethod<void>(

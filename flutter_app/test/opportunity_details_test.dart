@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:alignflow/api.dart';
+import 'package:alignflow/add_clinic_dialog.dart';
 import 'package:alignflow/app_router.dart';
 import 'package:alignflow/opportunity_page.dart';
 import 'package:alignflow/opportunity_photo_service.dart';
@@ -69,12 +70,15 @@ class DetailApi extends OpportunityApi {
   }
 
   @override
-  Future<Map<String, dynamic>> addOpportunityPhoto(int id, Uint8List bytes,
-      {Map<String, dynamic>? capture}) async {
+  Future<Map<String, dynamic>> addOpportunityPhotos(
+      int id, List<Uint8List> bytes,
+      {List<Map<String, dynamic>> captures = const []}) async {
     uploads++;
     if (upload != null) await upload!.future;
     if (failUpload) throw ApiException('Offline');
-    photos.add({'photo_id': 'photo-${photos.length}'});
+    for (final _ in bytes) {
+      photos.add({'photo_id': 'photo-${photos.length}'});
+    }
     return detail;
   }
 
@@ -87,14 +91,17 @@ final photoBytes =
         .readAsBytesSync();
 
 Future<void> showDetail(WidgetTester tester, DetailApi api,
-    {double width = 1440, Future<OpportunityPhoto?> Function()? pick}) async {
+    {double width = 1440,
+    Future<OpportunityPhoto?> Function()? pick,
+    Future<List<OpportunityPhoto>> Function(int)? pickMany}) async {
   tester.view.physicalSize = Size(width, 1100);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(MaterialApp(
       theme: OpportunityTheme.data,
-      home: OpportunityDetails(api: api, id: 1, pickPhoto: pick)));
+      home: OpportunityDetails(
+          api: api, id: 1, pickPhoto: pick, pickPhotos: pickMany)));
   await tester.pumpAndSettle();
 }
 
@@ -161,12 +168,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(picked, 1);
     expect(api.uploads, 2);
-    expect(find.text('1 of 4'), findsOneWidget);
+    expect(find.text('1/4'), findsOneWidget);
     for (var i = 0; i < 3; i++) {
       await tester.tap(find.text('Add photo'));
       await tester.pumpAndSettle();
     }
-    expect(find.text('4 of 4'), findsOneWidget);
+    expect(find.text('4/4'), findsOneWidget);
     expect(find.text('Photo limit reached. Remove a photo to add another.'),
         findsOneWidget);
     expect(
@@ -181,7 +188,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
-    expect(find.text('3 of 4'), findsOneWidget);
+    expect(find.text('3/4'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('mobile notes use a sheet and save typed text', (tester) async {
@@ -199,6 +206,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.notes.first['content'], 'Followed up today');
     expect(find.text('Followed up today'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+      'multiple photos upload together and over-capacity selection uploads nothing',
+      (tester) async {
+    final api = DetailApi();
+    var selectionCount = 2;
+    var capacity = 0;
+    await showDetail(tester, api, pickMany: (remaining) async {
+      capacity = remaining;
+      return List.generate(selectionCount, (_) => OpportunityPhoto(photoBytes));
+    });
+    await tester.tap(find.text('Add photo'));
+    await tester.pumpAndSettle();
+    expect(find.text('2/4'), findsOneWidget);
+    expect(api.uploads, 1);
+    selectionCount = 3;
+    await tester.tap(find.text('Add photo'));
+    await tester.pumpAndSettle();
+    expect(capacity, 2);
+    expect(find.text('Only 2 files allowed.'), findsOneWidget);
+    expect(api.uploads, 1);
+    expect(api.photos.length, 2);
+    selectionCount = 2;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('4/4'), findsOneWidget);
+    expect(find.text('Only 2 files allowed.'), findsNothing);
+    expect(api.uploads, 2);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+      'direct Add to clinics action opens conversion with existing details',
+      (tester) async {
+    final api = DetailApi();
+    api.records.single['status'] = 'opportunity';
+    await showDetail(tester, api);
+    final button = find.widgetWithText(FilledButton, 'Add to clinics');
+    expect(button, findsOneWidget);
+    expect(tester.getRect(button).top,
+        lessThan(tester.getRect(find.text('Doctor')).top));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    final dialog = tester.widget<AddClinicDialog>(find.byType(AddClinicDialog));
+    expect(dialog.initialOpportunity?['opportunity_id'], 1);
+    expect(dialog.initialOpportunity?['clinic_name'], 'Sathya clinic');
     expect(tester.takeException(), isNull);
   });
   testWidgets('back keeps filters and deep links handle unknown ids',
@@ -220,7 +273,7 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'Sathya');
     await tester.pump(const Duration(milliseconds: 301));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('View'));
+    await tester.tap(find.text('Tirupati'));
     await tester.pumpAndSettle();
     expect(router.path, '/marketing/opportunities/1');
     expect(find.text('Clinic details'), findsOneWidget);

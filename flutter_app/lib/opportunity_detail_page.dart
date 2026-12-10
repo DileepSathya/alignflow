@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'add_clinic_dialog.dart';
 import 'add_opportunity_dialog.dart';
@@ -10,10 +11,15 @@ import 'opportunity_widgets.dart';
 
 class OpportunityDetails extends StatefulWidget {
   const OpportunityDetails(
-      {super.key, required this.api, required this.id, this.pickPhoto});
+      {super.key,
+      required this.api,
+      required this.id,
+      this.pickPhoto,
+      this.pickPhotos});
   final Api api;
   final int id;
   final Future<OpportunityPhoto?> Function()? pickPhoto;
+  final Future<List<OpportunityPhoto>> Function(int remaining)? pickPhotos;
   @override
   State<OpportunityDetails> createState() => _OpportunityDetailsState();
 }
@@ -27,7 +33,7 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
       picking = false,
       uploading = false,
       removing = false;
-  OpportunityPhoto? pendingPhoto;
+  final pendingPhotos = <OpportunityPhoto>[];
   String get path => '/api/opportunities/${widget.id}';
   List<Map<String, dynamic>> get photos =>
       (detail?['photos'] as List? ?? []).cast<Map<String, dynamic>>();
@@ -83,11 +89,24 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
       photoError = null;
     });
     try {
-      final photo = await (widget.pickPhoto ?? OpportunityPhotoService.pick)();
-      if (!mounted || photo == null) return;
-      if (photos.length >= 4) return;
-      pendingPhoto = photo;
+      final remaining = 4 - photos.length;
+      final List<OpportunityPhoto> selected;
+      if (widget.pickPhotos != null) {
+        selected = await widget.pickPhotos!(remaining);
+      } else if (widget.pickPhoto != null) {
+        final photo = await widget.pickPhoto!();
+        selected = [if (photo != null) photo];
+      } else {
+        selected = await OpportunityPhotoService.pickMany(remaining: remaining);
+      }
+      if (!mounted || selected.isEmpty) return;
+      OpportunityPhotoService.validateCount(selected.length, 4 - photos.length);
+      pendingPhotos.addAll(selected);
       await uploadPhoto();
+    } on PlatformException catch (e) {
+      if (mounted)
+        setState(() => photoError =
+            e.message ?? 'Could not open the photo picker. Please try again.');
     } catch (e) {
       if (mounted)
         setState(() =>
@@ -98,19 +117,27 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
   }
 
   Future<void> uploadPhoto() async {
-    final photo = pendingPhoto;
-    if (photo == null || uploading || photos.length >= 4) return;
+    if (pendingPhotos.isEmpty || uploading) return;
+    if (pendingPhotos.length > 4 - photos.length) {
+      setState(() => photoError =
+          OpportunityPhotoService.capacityMessage(4 - photos.length));
+      return;
+    }
     setState(() {
       uploading = true;
       photoError = null;
     });
     try {
-      final result = await widget.api
-          .addOpportunityPhoto(widget.id, photo.bytes, capture: photo.capture);
+      final result = await widget.api.addOpportunityPhotos(
+          widget.id, pendingPhotos.map((photo) => photo.bytes).toList(),
+          captures: [
+            for (final photo in pendingPhotos)
+              if (photo.capture != null) photo.capture!
+          ]);
       if (!mounted) return;
       setState(() {
         detail = result;
-        pendingPhoto = null;
+        pendingPhotos.clear();
       });
     } catch (e) {
       if (mounted)
@@ -292,6 +319,17 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
                                 DetailSection(
                                     title: 'Clinic details',
                                     phone: phone,
+                                    trailing: row['status'] == 'client'
+                                        ? null
+                                        : FilledButton.icon(
+                                            onPressed:
+                                                picking || uploading || removing
+                                                    ? null
+                                                    : () => edit(true),
+                                            icon:
+                                                const Icon(Icons.add, size: 18),
+                                            label:
+                                                const Text('Add to clinics')),
                                     child: LayoutBuilder(
                                         builder: (context, bounds) {
                                       final columns = width < 340
@@ -437,14 +475,14 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
                 picking ||
                 uploading ||
                 removing ||
-                pendingPhoto != null
+                pendingPhotos.isNotEmpty
             ? null
             : addPhoto,
         icon: const Icon(Icons.file_upload_outlined, size: 18),
         label: Text(picking && !uploading ? 'Opening picker…' : 'Add photo'));
     return DetailSection(
         title: 'Photos',
-        counter: '${photos.length} of 4',
+        counter: '${photos.length}/4',
         phone: phone,
         trailing: phone ? null : button,
         child:
@@ -464,21 +502,23 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
                             clipBehavior: Clip.antiAlias,
                             borderRadius: BorderRadius.circular(10),
                             child: InkWell(
-                                onTap: () =>
-                                    openPhoto(photo['photo_id'] as String),
+                                onTap: uploading || picking || removing
+                                    ? null
+                                    : () =>
+                                        openPhoto(photo['photo_id'] as String),
                                 child: OpportunityImage(
                                     api: widget.api,
                                     id: widget.id,
                                     photoId: photo['photo_id'] as String,
                                     fit: BoxFit.cover))))),
-              if (pendingPhoto != null)
+              for (final pendingPhoto in pendingPhotos)
                 SizedBox(
                     width: thumbnailWidth,
                     height: 120,
                     child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
                         child: Stack(fit: StackFit.expand, children: [
-                          Image.memory(pendingPhoto!.bytes, fit: BoxFit.cover),
+                          Image.memory(pendingPhoto.bytes, fit: BoxFit.cover),
                           if (uploading)
                             const ColoredBox(
                                 color: Color(0x66000000),
@@ -488,7 +528,7 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
                         ]))),
             ]);
           }),
-          if (photos.isEmpty && pendingPhoto == null)
+          if (photos.isEmpty && pendingPhotos.isEmpty)
             const Text('No photos yet',
                 style: TextStyle(color: OpportunityTheme.secondary)),
           if (phone) ...[const SizedBox(height: 12), button],
@@ -504,12 +544,12 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
             Text(photoError!, semanticsLabel: photoError),
             Wrap(children: [
               TextButton(
-                  onPressed: pendingPhoto != null ? uploadPhoto : addPhoto,
+                  onPressed: pendingPhotos.isNotEmpty ? uploadPhoto : addPhoto,
                   child: const Text('Try again')),
-              if (pendingPhoto != null)
+              if (pendingPhotos.isNotEmpty)
                 TextButton(
                     onPressed: () => setState(() {
-                          pendingPhoto = null;
+                          pendingPhotos.clear();
                           photoError = null;
                         }),
                     child: const Text('Cancel upload'))

@@ -49,10 +49,16 @@ class _AddOpportunityDialogState extends State<AddOpportunityDialog> {
 
   Future<void> pick() async {
     if (count >= 4 || picking) return;
-    setState(() => picking = true);
+    setState(() {
+      picking = true;
+      error = null;
+    });
     try {
-      final photo = await OpportunityPhotoService.pick();
-      if (mounted && photo != null) setState(() => photos.add(photo));
+      final selected =
+          await OpportunityPhotoService.pickMany(remaining: 4 - count);
+      if (!mounted) return;
+      OpportunityPhotoService.validateCount(selected.length, 4 - count);
+      setState(() => photos.addAll(selected));
     } on PlatformException catch (e) {
       if (!mounted) return;
       final settings =
@@ -185,7 +191,7 @@ class _AddOpportunityDialogState extends State<AddOpportunityDialog> {
                             value == null ? 'Select a state' : null,
                       ),
                       input('city'),
-                      Text('Photos ($count / 4)'),
+                      Text('Photos ($count/4)'),
                       const Text('Add at least one photo.'),
                       Wrap(spacing: 8, runSpacing: 8, children: [
                         for (final photoId in retained)
