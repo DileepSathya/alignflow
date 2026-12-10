@@ -1,3 +1,4 @@
+import 'opportunity_page.dart';
 import 'branding.dart';
 import 'role_shell.dart';
 import 'package:flutter/material.dart';
@@ -46,7 +47,8 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
     'QC',
     'Users',
     'Clinics',
-    'Performance'
+    'Performance',
+    'Opportunity'
   ];
   final icons = const [
     Icons.receipt_long_outlined,
@@ -55,7 +57,8 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
     Icons.fact_check_outlined,
     Icons.people_outline,
     Icons.verified_outlined,
-    Icons.bar_chart_outlined
+    Icons.bar_chart_outlined,
+    Icons.handshake_outlined
   ];
 
   Future<void> refreshCounts() async {
@@ -164,6 +167,7 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
                                           'QC': '/admin/qc',
                                           'Users': '/admin/users',
                                           'Clinics': '/admin/clinics',
+                                          'Opportunity': '/admin/opportunities',
                                           'Performance': '/admin/performance'
                                         }[sections[i]]!);
                                       })),
@@ -186,6 +190,7 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
               onLogout: widget.onLogout,
               embedded: true,
               onUsersChanged: refreshCounts),
+          'Opportunity' => Padding(padding: const EdgeInsets.all(16), child: OpportunityPage(api: widget.api)),
           'Performance' => AdminPerformanceView(
               api: widget.api, userId: widget.user['id'] as int),
           'Planning' => AdminPlanningView(api: widget.api, user: widget.user),

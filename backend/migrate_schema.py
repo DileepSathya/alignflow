@@ -4,11 +4,13 @@ from pathlib import Path
 import psycopg
 from app.main import settings, orders
 from app.dispatch_storage import save_dispatches
+from app.opportunities import SCHEMA as OPPORTUNITY_SCHEMA
 
 
 def main():
     with psycopg.connect(settings.database_url) as conn:
         conn.execute(Path(__file__).with_name('app').joinpath('schema.sql').read_text())
+        conn.execute(OPPORTUNITY_SCHEMA.read_text(encoding='utf-8'))
     missing = []
     migrated = 0
     for order in orders.find({'$or': [

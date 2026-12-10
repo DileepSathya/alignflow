@@ -25,6 +25,7 @@ from urllib.parse import quote
 import yaml
 from app.dispatch_storage import save_dispatches
 from app.order_storage import save_upload, storage_path
+from app.opportunities import router_for, lock_open_opportunity
 
 
 class Settings(BaseSettings):
@@ -273,6 +274,7 @@ class ClinicSignup(BaseModel):
 
 
 class ClinicInput(BaseModel):
+    opportunity_id: int | None = Field(default=None, gt=0)
     clinic_name: str = Field(min_length=1)
     contact_number: str | None = None
     email: str | None = None
@@ -364,6 +366,9 @@ def clinic_manager(user=Depends(current_user)) -> dict:
     if user['role'] not in ('marketing', 'admin'):
         raise HTTPException(status_code=403, detail='Clinic management access required')
     return user
+
+
+app.include_router(router_for(connection, clinic_manager, mongo, settings.data_dir / "opportunities"))
 
 
 @app.post('/api/clinic-signup', status_code=201)
@@ -713,6 +718,8 @@ def create_clinic(body: ClinicInput, user=Depends(clinic_manager), conn=Depends(
     if body.clinicians and any(person.clinician_id is not None for person in body.clinicians):
         raise HTTPException(status_code=400, detail="New clinicians cannot have an ID")
     with conn.cursor() as cur:
+        if body.opportunity_id is not None:
+            lock_open_opportunity(cur, body.opportunity_id, user)
         cur.execute('SELECT 1 FROM users WHERE lower(username)=lower(%s)', (body.admin_username.strip(),))
         if cur.fetchone():
             raise HTTPException(status_code=409, detail='Username already exists')
@@ -730,7 +737,15 @@ def create_clinic(body: ClinicInput, user=Depends(clinic_manager), conn=Depends(
         cur.execute("UPDATE clinicians SET account_id=%s WHERE clinician_id=%s", (account_id, saved_ids[0]))
         cur.execute("UPDATE clinics SET admin_id=%s WHERE id=%s", (saved_ids[0], clinic["id"]))
         clinic["admin_id"] = saved_ids[0]
-        return {"clinic": clinic_with_clinicians(cur, clinic)}
+        if body.opportunity_id is not None:
+            cur.execute(
+                "UPDATE opportunities SET status='client', clinic_id=%s, converted_at=NOW(), "
+                "updated_at=NOW() WHERE opportunity_id=%s", (clinic["id"], body.opportunity_id),
+            )
+        response = {"clinic": clinic_with_clinicians(cur, clinic)}
+    if body.opportunity_id is not None:
+        conn.commit()
+    return response
 
 
 @app.put("/api/clinics/{clinic_id}")

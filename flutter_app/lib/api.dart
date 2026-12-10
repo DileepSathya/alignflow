@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -121,6 +122,40 @@ class Api {
       throw ApiException('Connection lost. Check the PC and Wi-Fi.');
     } on FormatException {
       throw ApiException('The server sent an invalid response.');
+    }
+  }
+
+  Map<String, String> get authHeaders =>
+      {if (token != null) 'Authorization': 'Bearer $token'};
+
+  Future<Uint8List> fetchOpportunityPhoto(String path) async {
+    final response = await http.get(Uri.parse('$serverAddress$path'),
+        headers: authHeaders).timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) throw ApiException('Could not load photo.');
+    return response.bodyBytes;
+  }
+
+  Future<void> saveOpportunity(Map<String, dynamic> payload,
+      List<Uint8List> photos, {int? opportunityId}) async {
+    final path = opportunityId == null
+        ? '/api/opportunities'
+        : '/api/opportunities/$opportunityId';
+    final request = http.MultipartRequest(
+        opportunityId == null ? 'POST' : 'PUT', Uri.parse('$serverAddress$path'))
+      ..headers.addAll(authHeaders)
+      ..fields['payload'] = jsonEncode(payload);
+    for (final photo in photos) {
+      request.files.add(http.MultipartFile.fromBytes('files', photo,
+          filename: 'clinic-photo'));
+    }
+    final response = await http.Response.fromStream(await request.send())
+        .timeout(const Duration(minutes: 2));
+    if (response.statusCode >= 300) {
+      final body = jsonDecode(response.body) as Map;
+      final detail = body['detail'];
+      throw ApiException(detail is List
+          ? detail.map((entry) => entry['msg']).join('\n')
+          : detail?.toString() ?? 'Could not save opportunity.');
     }
   }
 

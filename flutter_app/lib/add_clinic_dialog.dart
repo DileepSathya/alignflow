@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'opportunity_widgets.dart';
+import 'opportunity_page.dart';
 
 class AddClinicDialog extends StatefulWidget {
-  const AddClinicDialog({super.key, required this.api});
+  const AddClinicDialog(
+      {super.key, required this.api, this.initialOpportunity});
+  final Map<String, dynamic>? initialOpportunity;
   final Api api;
   @override
   State<AddClinicDialog> createState() => _AddClinicDialogState();
@@ -40,44 +44,7 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
       username = TextEditingController(),
       password = TextEditingController();
   final doctors = <_Doctor>[_Doctor()];
-  static const states = [
-    'Andhra Pradesh',
-    'Arunachal Pradesh',
-    'Assam',
-    'Bihar',
-    'Chhattisgarh',
-    'Delhi',
-    'Goa',
-    'Gujarat',
-    'Haryana',
-    'Himachal Pradesh',
-    'Jharkhand',
-    'Karnataka',
-    'Kerala',
-    'Madhya Pradesh',
-    'Maharashtra',
-    'Manipur',
-    'Meghalaya',
-    'Mizoram',
-    'Nagaland',
-    'Odisha',
-    'Punjab',
-    'Rajasthan',
-    'Sikkim',
-    'Tamil Nadu',
-    'Telangana',
-    'Tripura',
-    'Uttar Pradesh',
-    'Uttarakhand',
-    'West Bengal',
-    'Andaman and Nicobar Islands',
-    'Chandigarh',
-    'Dadra and Nagar Haveli and Daman and Diu',
-    'Jammu and Kashmir',
-    'Ladakh',
-    'Lakshadweep',
-    'Puducherry'
-  ];
+  static const states = opportunityStates;
   int step = 0, open = 0;
   bool submitted = false, saving = false, showPassword = false;
   String? error, usernameError;
@@ -93,6 +60,52 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
       usernameFocus = FocusNode(),
       passwordFocus = FocusNode(),
       doctorFocus = FocusNode();
+  bool useOpportunity = false;
+  int? opportunityId;
+  String? opportunityLabel;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialOpportunity;
+    if (initial != null) chooseOpportunity(initial);
+  }
+
+  void chooseOpportunity(Map<String, dynamic> row) {
+    useOpportunity = true;
+    opportunityId = row['opportunity_id'] as int;
+    opportunityLabel =
+        '${row['clinic_name']} · ${row['doctor_name']} · ${row['city']}';
+    clinic.text = row['clinic_name'] as String;
+    contact.text = row['contact_number'] as String;
+    email.text = row['email'] as String? ?? '';
+    address.text = row['address'] as String;
+    state.text = row['state'] as String;
+    city.text = row['city'] as String;
+    doctors.first.name.text = row['doctor_name'] as String;
+    doctors.first.phone.text = contact.text;
+    error = null;
+  }
+
+  Future<void> pickOpportunity() async {
+    final row = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Select Opportunity'),
+        content: SizedBox(
+            width: 540,
+            height: 420,
+            child: OpportunityPage(api: widget.api, picker: true)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'))
+        ],
+      ),
+    );
+    if (mounted && row != null) setState(() => chooseOpportunity(row));
+  }
+
   @override
   void dispose() {
     for (final c in [
@@ -246,6 +259,10 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
   }
 
   void next() {
+    if (useOpportunity && opportunityId == null) {
+      setState(() => error = 'Select an existing opportunity.');
+      return;
+    }
     if (validateStep1())
       setState(() {
         step = 1;
@@ -341,6 +358,7 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
     });
     try {
       await widget.api.request('POST', '/api/clinics', {
+        if (useOpportunity) 'opportunity_id': opportunityId,
         'clinic_name': clinic.text.trim(),
         'contact_number': contact.text.trim(),
         'email': email.text.trim(),
@@ -397,6 +415,46 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
   Widget clinicForm(bool narrow) => Form(
       key: clinicKey,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Wrap(spacing: 8, children: [
+          ChoiceChip(
+            label: const Text('New Clinic'),
+            selected: !useOpportunity,
+            onSelected: (_) => setState(() {
+              if (useOpportunity && opportunityId != null) {
+                for (final controller in [
+                  clinic,
+                  contact,
+                  email,
+                  address,
+                  state,
+                  city,
+                  doctors.first.name,
+                  doctors.first.phone
+                ]) {
+                  controller.clear();
+                }
+              }
+              useOpportunity = false;
+              opportunityId = null;
+              opportunityLabel = null;
+              error = null;
+            }),
+          ),
+          ChoiceChip(
+            label: const Text('Existing Opportunity'),
+            selected: useOpportunity,
+            onSelected: (_) => setState(() {
+              useOpportunity = true;
+              error = null;
+            }),
+          ),
+        ]),
+        if (useOpportunity)
+          OutlinedButton(
+            onPressed: pickOpportunity,
+            child: Text(opportunityLabel ?? 'Select Opportunity'),
+          ),
+        const SizedBox(height: 10),
         const Text('Clinic details'),
         const SizedBox(height: 10),
         fieldsRow([

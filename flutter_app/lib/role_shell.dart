@@ -6,11 +6,15 @@ class RoleShell extends StatelessWidget {
   final Widget sidebar;
   final Widget content;
   final String title;
+  final double sidebarWidth;
+  final double compactBreakpoint;
   const RoleShell(
       {super.key,
       required this.sidebar,
       required this.content,
-      required this.title});
+      required this.title,
+      this.sidebarWidth = navigationWidth,
+      this.compactBreakpoint = 900});
 
   static const navigationWidth = 190.0;
   static const contentWidth = 1240.0;
@@ -18,11 +22,11 @@ class RoleShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final compact = MediaQuery.sizeOf(context).width <= 900;
+    final compact = MediaQuery.sizeOf(context).width <= compactBreakpoint;
     return Scaffold(
       drawer: compact ? Drawer(child: sidebar) : null,
       body: Row(children: [
-        if (!compact) SizedBox(width: navigationWidth, child: sidebar),
+        if (!compact) SizedBox(width: sidebarWidth, child: sidebar),
         Expanded(
             child: Column(children: [
           if (compact)

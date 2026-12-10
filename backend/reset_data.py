@@ -19,7 +19,9 @@ def main():
 
     storage_root = Path(settings.data_dir).resolve()
     uploads = (storage_root / "orders").resolve()
-    if uploads.parent != storage_root or storage_root == Path(storage_root.anchor):
+    opportunity_uploads = (storage_root / "opportunities").resolve()
+    if (uploads.parent != storage_root or opportunity_uploads.parent != storage_root
+            or storage_root == Path(storage_root.anchor)):
         parser.error("Unsafe DATA_DIR path")
 
     print("PostgreSQL: configured DATABASE_URL")
@@ -41,8 +43,10 @@ def main():
                            "VALUES ('admin', 'admin', 'Admin', 'admin')")
         postgres.commit()
 
-        for collection in ("orders", "counters", "fs.files", "fs.chunks"):
+        for collection in ("orders", "counters", "fs.files", "fs.chunks", "opportunity", "opportunity_notes"):
             mongo[collection].delete_many({})
+        if opportunity_uploads.exists():
+            shutil.rmtree(opportunity_uploads)
         if uploads.exists():
             shutil.rmtree(uploads)
 

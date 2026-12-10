@@ -1,4 +1,6 @@
+import 'opportunity_theme.dart';
 import 'branding.dart';
+import 'opportunity_page.dart';
 import 'add_clinic_dialog.dart';
 import 'role_shell.dart';
 import 'package:flutter/material.dart';
@@ -7,9 +9,6 @@ import 'orders_page.dart';
 import 'demo_style.dart';
 import 'app_router.dart';
 import 'sidebar_counts.dart';
-
-const _teal = Color(0xFF0B7A75);
-const _ink = Color(0xFF10242B);
 
 class MarketingPage extends StatefulWidget {
   final Api api;
@@ -33,12 +32,14 @@ class _MarketingPageState extends State<MarketingPage> {
   final Set<int> expandedClinicIds = {};
   bool loading = true;
   String? error;
+  int? opportunityCount;
   late String section = widget.initialSection;
   int? orderCount;
 
   @override
   void initState() {
     super.initState();
+    opportunityCount = SidebarCounts.get(widget.api, 'marketing_opportunities');
     orderCount = SidebarCounts.get(widget.api, 'marketing_orders');
     refresh();
     refreshOrderCount();
@@ -184,99 +185,154 @@ class _MarketingPageState extends State<MarketingPage> {
   }
 
   Widget sidebar({bool compact = false}) => Container(
-        width: compact ? null : 188,
-        color: Colors.white,
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Padding(padding: EdgeInsets.all(20), child: BrandLogo()),
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                      color: DemoStyle.accentSoft,
-                      border: Border.all(color: DemoStyle.line),
-                      borderRadius: BorderRadius.circular(12)),
-                  child: Row(children: [
-                    CircleAvatar(
-                        radius: 16,
-                        backgroundColor: const Color(0xFFBCE2DE),
-                        child: Text(
-                            (widget.user['username']?.toString() ?? 'M')
-                                .substring(0, 1)
-                                .toUpperCase(),
-                            style: const TextStyle(color: _teal))),
-                    const SizedBox(width: 8),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text(widget.user['username']?.toString() ?? '',
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: _ink)),
-                          const Text('Marketing team',
-                              style: TextStyle(
-                                  fontSize: 11, color: DemoStyle.muted)),
-                        ]))
-                  ]))),
-          const SizedBox(height: 24),
-          navItem('Orders', Icons.receipt_long_outlined, orderCount),
-          navItem('Clinics', Icons.home_work_outlined, clinics.length),
-          const Spacer(),
-          const Divider(),
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-              child: OutlinedButton(
-                  onPressed: () async {
-                    await widget.api.logout();
-                    widget.onLogout();
-                  },
-                  child: const Text('Log out'))),
-        ]),
-      );
+      decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(right: BorderSide(color: OpportunityTheme.outline))),
+      child: SafeArea(
+          child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                      constraints:
+                          BoxConstraints(minHeight: constraints.maxHeight),
+                      child: IntrinsicHeight(
+                          child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 24),
+                              child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    const Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: BrandLogo(width: 168)),
+                                    const SizedBox(height: 24),
+                                    Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                            color: OpportunityTheme.background,
+                                            borderRadius:
+                                                BorderRadius.circular(12)),
+                                        child: Row(children: [
+                                          CircleAvatar(
+                                              radius: 18,
+                                              backgroundColor:
+                                                  const Color(0xFFCFE6E8),
+                                              child: Text(
+                                                  (widget.user['username']
+                                                                  ?.toString() ??
+                                                              'M')
+                                                          .characters
+                                                          .firstOrNull
+                                                          ?.toUpperCase() ??
+                                                      'M',
+                                                  style: const TextStyle(
+                                                      color: OpportunityTheme
+                                                          .primary))),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                              child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                Text(
+                                                    widget.user['username']
+                                                            ?.toString() ??
+                                                        '',
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color: OpportunityTheme
+                                                            .ink)),
+                                                const Text('Marketing team',
+                                                    style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: OpportunityTheme
+                                                            .secondary)),
+                                              ])),
+                                        ])),
+                                    const SizedBox(height: 24),
+                                    navItem(
+                                        'Opportunity',
+                                        Icons.handshake_outlined,
+                                        opportunityCount),
+                                    navItem(
+                                        'Orders',
+                                        Icons.receipt_long_outlined,
+                                        orderCount),
+                                    navItem('Clinics', Icons.home_work_outlined,
+                                        clinics.length),
+                                    const Spacer(),
+                                    const SizedBox(height: 24),
+                                    OutlinedButton(
+                                        onPressed: () async {
+                                          await widget.api.logout();
+                                          widget.onLogout();
+                                        },
+                                        child: const Text('Log out',
+                                            style: TextStyle(
+                                                color: OpportunityTheme.nav))),
+                                  ]))))))));
 
-  Widget navItem(String name, IconData icon, int? count) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-        child: Material(
-            color:
-                section == name ? const Color(0xFFD9F1EF) : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-            child: ListTile(
-                dense: true,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9),
-                    side: BorderSide(
-                        color: section == name ? _teal : Colors.transparent)),
-                leading:
-                    Icon(icon, size: 19, color: section == name ? _teal : _ink),
-                title: Text(name, style: const TextStyle(fontSize: 13)),
-                trailing: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                        color: section == name
-                            ? const Color(0xFFBCE2DE)
-                            : DemoStyle.surface2,
-                        borderRadius: BorderRadius.circular(20)),
-                    child: Text('${count ?? '—'}',
-                        style: const TextStyle(fontSize: 11))),
-                selected: section == name,
-                onTap: () {
-                  if (MediaQuery.sizeOf(context).width < 900)
-                    Navigator.pop(context);
-                  AppRouter.of(context).go(name == 'Clinics'
-                      ? '/marketing/clinics'
-                      : '/marketing/orders');
-                })),
-      );
+  Widget navItem(String name, IconData icon, int? count) {
+    final selected = section == name;
+    final color = selected ? OpportunityTheme.primary : OpportunityTheme.nav;
+    return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Semantics(
+            selected: selected,
+            child: Material(
+                color: selected ? OpportunityTheme.tint : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    hoverColor: const Color(0xFFEEF3F4),
+                    focusColor: OpportunityTheme.focus,
+                    onTap: () {
+                      if (MediaQuery.sizeOf(context).width <= 800) {
+                        Navigator.pop(context);
+                      }
+                      AppRouter.of(context).go(switch (name) {
+                        'Opportunity' => '/marketing/opportunities',
+                        'Clinics' => '/marketing/clinics',
+                        _ => '/marketing/orders',
+                      });
+                    },
+                    child: Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(children: [
+                          Icon(icon, size: 20, color: color),
+                          const SizedBox(width: 12),
+                          Expanded(
+                              child: Text(name == 'Clinics' ? 'Clients' : name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                      color: color))),
+                          Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                  color: selected
+                                      ? Colors.white
+                                      : const Color(0xFFEEF3F4),
+                                  borderRadius: BorderRadius.circular(999)),
+                              child: Text('${count ?? '—'}',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: color))),
+                        ]))))));
+  }
 
   @override
   Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width <= 900;
+    final narrow = MediaQuery.sizeOf(context).width <= 800;
     final query = search.text.trim().toLowerCase();
     final visible = clinics
         .where((c) => [
@@ -286,9 +342,40 @@ class _MarketingPageState extends State<MarketingPage> {
                   .map((person) => person['name'])
             ].any((v) => (v?.toString().toLowerCase() ?? '').contains(query)))
         .toList();
+    if (section == 'Opportunity') {
+      return Theme(
+          data: OpportunityTheme.data,
+          child: RoleShell(
+            sidebar: sidebar(compact: narrow),
+            title: section,
+            sidebarWidth: 248,
+            compactBreakpoint: 800,
+            content: Padding(
+              padding: MediaQuery.sizeOf(context).width <= 800
+                  ? const EdgeInsets.all(16)
+                  : const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
+              child: OpportunityPage(
+                api: widget.api,
+                onDataChanged: () {
+                  refresh();
+                  refreshOrderCount();
+                },
+                onCountChanged: (value) {
+                  if (mounted && value != opportunityCount) {
+                    SidebarCounts.set(
+                        widget.api, 'marketing_opportunities', value);
+                    setState(() => opportunityCount = value);
+                  }
+                },
+              ),
+            ),
+          ));
+    }
     return RoleShell(
         sidebar: sidebar(compact: narrow),
         title: section,
+        sidebarWidth: 248,
+        compactBreakpoint: 800,
         content: Padding(
             padding: EdgeInsets.all(narrow ? 16 : 24),
             child: section == 'Orders'

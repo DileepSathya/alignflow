@@ -6,11 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 class FakeApi extends Api {
   Map<String, dynamic>? submitted;
+  List<Map<String, dynamic>> opportunities = [];
   Completer<Map<String, dynamic>>? pending;
   Object? failure;
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       [Map<String, dynamic>? data]) async {
+    if (path.startsWith('/api/opportunities?')) {
+      return {'opportunities': opportunities, 'total': opportunities.length};
+    }
     submitted = data;
     if (pending != null) return pending!.future;
     if (failure != null) throw failure!;
@@ -66,6 +70,64 @@ Future<void> fillAdmin(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+      'Existing Opportunity autofills editable clinic and clinician fields',
+      (tester) async {
+    final api = FakeApi()
+      ..opportunities = [
+        {
+          'opportunity_id': 42,
+          'clinic_name': 'Example Dental',
+          'doctor_name': 'Dr Rao',
+          'contact_number': '9876543210',
+          'email': null,
+          'address': 'Example Street',
+          'state': 'Telangana',
+          'city': 'Hyderabad',
+          'status': 'opportunity',
+        }
+      ];
+    await showForm(tester, api);
+    expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'New Clinic'))
+            .selected,
+        isTrue);
+    await tester.tap(find.text('Existing Opportunity'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select Opportunity'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Example Dental'));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<TextFormField>(
+                find.widgetWithText(TextFormField, 'Clinic name'))
+            .controller!
+            .text,
+        'Example Dental');
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<TextFormField>(
+                find.widgetWithText(TextFormField, 'Doctor name'))
+            .controller!
+            .text,
+        'Dr Rao');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Username'), 'clinic_admin');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Password'), 'password123');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Designation'), 'Orthodontist');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add clinic'));
+    await tester.pumpAndSettle();
+    expect(api.submitted?['opportunity_id'], 42);
+    expect((api.submitted?['clinicians'] as List).first['mobile_number'],
+        '9876543210');
+  });
+
   testWidgets('City is typed, PIN is absent, and Step 1 validates location',
       (tester) async {
     await showForm(tester, FakeApi());

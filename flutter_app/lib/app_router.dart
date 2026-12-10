@@ -50,7 +50,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
 
   static String baseFor(String role) => switch (role) {
         'admin' => '/admin/orders',
-        'marketing' => '/marketing/orders',
+        'marketing' => '/marketing/opportunities',
         'clinic_admin' || 'clinician' => '/clinic/dashboard',
         'planning' => '/planning/orders',
         'production' => '/production/orders',
@@ -184,9 +184,10 @@ class AppRouter extends RouterDelegate<AppRoutePath>
           '/admin/qc',
           '/admin/users',
           '/admin/clinics',
+          '/admin/opportunities',
           '/admin/performance'
         ],
-      'marketing' => ['/marketing/orders', '/marketing/clinics'],
+      'marketing' => ['/marketing/opportunities', '/marketing/orders', '/marketing/clinics'],
       'clinic_admin' => [
           '/clinic/dashboard',
           '/clinic/orders',
@@ -227,6 +228,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
             '/admin/qc': 'QC',
             '/admin/users': 'Users',
             '/admin/clinics': 'Clinics',
+            '/admin/opportunities': 'Opportunity',
             '/admin/performance': 'Performance'
           }[safeSection]!),
       'marketing' => MarketingPage(
@@ -234,7 +236,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
           user: user!,
           onLogout: logout,
           initialSection:
-              safeSection == '/marketing/clinics' ? 'Clinics' : 'Orders'),
+              const {'/marketing/clinics': 'Clinics', '/marketing/orders': 'Orders'}[safeSection] ?? 'Opportunity'),
       'clinic_admin' || 'clinician' => ClinicWorkspace(
           api: api,
           user: user!,

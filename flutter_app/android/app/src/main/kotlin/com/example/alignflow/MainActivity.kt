@@ -10,6 +10,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "alignflow/opportunity_camera")
+            .setMethodCallHandler { call, result -> opportunityCamera.handle(call.method, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "alignflow/plan_notes")
             .setMethodCallHandler { call, result ->
                 if (call.method != "copy") {
@@ -26,5 +28,22 @@ class MainActivity : FlutterActivity() {
                 clipboard.setPrimaryClip(ClipData.newHtmlText("Treatment plan", text, html))
                 result.success(null)
             }
+    }
+
+    private val opportunityCamera by lazy { OpportunityCamera(this) }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        opportunityCamera.permissionResult(requestCode)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        opportunityCamera.activityResult(requestCode, resultCode)
+    }
+
+    override fun onDestroy() {
+        opportunityCamera.dispose()
+        super.onDestroy()
     }
 }
