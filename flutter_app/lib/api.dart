@@ -129,19 +129,22 @@ class Api {
       {if (token != null) 'Authorization': 'Bearer $token'};
 
   Future<Uint8List> fetchOpportunityPhoto(String path) async {
-    final response = await http.get(Uri.parse('$serverAddress$path'),
-        headers: authHeaders).timeout(const Duration(seconds: 30));
+    final response = await http
+        .get(Uri.parse('$serverAddress$path'), headers: authHeaders)
+        .timeout(const Duration(seconds: 30));
     if (response.statusCode != 200) throw ApiException('Could not load photo.');
     return response.bodyBytes;
   }
 
-  Future<void> saveOpportunity(Map<String, dynamic> payload,
-      List<Uint8List> photos, {int? opportunityId}) async {
+  Future<void> saveOpportunity(
+      Map<String, dynamic> payload, List<Uint8List> photos,
+      {int? opportunityId}) async {
     final path = opportunityId == null
         ? '/api/opportunities'
         : '/api/opportunities/$opportunityId';
     final request = http.MultipartRequest(
-        opportunityId == null ? 'POST' : 'PUT', Uri.parse('$serverAddress$path'))
+        opportunityId == null ? 'POST' : 'PUT',
+        Uri.parse('$serverAddress$path'))
       ..headers.addAll(authHeaders)
       ..fields['payload'] = jsonEncode(payload);
     for (final photo in photos) {
@@ -159,14 +162,41 @@ class Api {
     }
   }
 
+  Future<Map<String, dynamic>> addOpportunityPhoto(int id, Uint8List bytes,
+      {Map<String, dynamic>? capture}) async {
+    final request = http.MultipartRequest(
+        'POST', Uri.parse('$serverAddress/api/opportunities/$id/photos'))
+      ..headers.addAll(authHeaders)
+      ..fields['payload'] = jsonEncode({
+        'platform': capture == null ? 'web' : 'android',
+        'captures': [if (capture != null) capture],
+      })
+      ..files.add(http.MultipartFile.fromBytes('files', bytes,
+          filename: 'clinic-photo'));
+    final response = await http.Response.fromStream(await request.send())
+        .timeout(const Duration(minutes: 2));
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode >= 300) {
+      throw ApiException(
+          body['detail']?.toString() ?? 'Could not upload photo.');
+    }
+    return body;
+  }
+
   Future<Map<String, dynamic>> uploadOrderFile(
       String orderId, PlatformFile file,
-      {String? checklistId, String? issueId, String? category, int? scanVersion, int? planVersion, int? imageVersion}) async {
+      {String? checklistId,
+      String? issueId,
+      String? category,
+      int? scanVersion,
+      int? planVersion,
+      int? imageVersion}) async {
     if ((await file.length() ?? 0) > 20 * 1024 * 1024) {
       throw ApiException('File exceeds 20 MB.');
     }
     final bytes = await file.readAsBytes();
-    if (bytes.length > 20 * 1024 * 1024) throw ApiException('File exceeds 20 MB.');
+    if (bytes.length > 20 * 1024 * 1024)
+      throw ApiException('File exceeds 20 MB.');
     final request = http.MultipartRequest(
         'POST', Uri.parse('$serverAddress/api/orders/$orderId/documents'));
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
@@ -189,9 +219,11 @@ class Api {
     } on ApiException {
       rethrow;
     } on SocketException {
-      throw ApiException('Connection lost while uploading the file. Check the PC and Wi-Fi.');
+      throw ApiException(
+          'Connection lost while uploading the file. Check the PC and Wi-Fi.');
     } on http.ClientException {
-      throw ApiException('Connection lost while uploading the file. Check the PC and Wi-Fi.');
+      throw ApiException(
+          'Connection lost while uploading the file. Check the PC and Wi-Fi.');
     } on TimeoutException {
       throw ApiException('File upload timed out. Check the PC and Wi-Fi.');
     }
@@ -200,7 +232,9 @@ class Api {
   Future<List<int>> downloadOrderFile(String orderId, String fileId) async {
     final response = await http.get(
         Uri.parse('$serverAddress/api/orders/$orderId/documents/$fileId'),
-        headers: {if (token != null) 'Authorization': 'Bearer $token'}).timeout(const Duration(minutes: 2));
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token'
+        }).timeout(const Duration(minutes: 2));
     if (response.statusCode >= 300) throw ApiException('Download failed.');
     return response.bodyBytes;
   }

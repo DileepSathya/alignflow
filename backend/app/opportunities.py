@@ -260,7 +260,9 @@ def router_for(connection, clinic_manager, mongo, root):
                     row = cur.fetchone()
                     opportunity_id = row["opportunity_id"]
                 else:
-                    existing = lock_open_opportunity(cur, opportunity_id, user)
+                    # Conversion locks clinic fields; follow-up photos remain manageable.
+                    existing = (lock_open_opportunity(cur, opportunity_id, user) if edit_fields
+                                else find_opportunity(cur, opportunity_id, user, lock=True))
                     if edit_fields and form.expected_updated_at is not None and (
                             form.expected_updated_at != existing["updated_at"]):
                         raise HTTPException(409, "This opportunity has changed. Reload it before saving.")
@@ -282,8 +284,8 @@ def router_for(connection, clinic_manager, mongo, root):
                     if remove_photo is not None and remove_photo not in old_ids:
                         raise HTTPException(404, "Photo not found")
                     retained = old_ids - {remove_photo}
-                    if not 1 <= len(retained) + len(new_files) <= 4:
-                        raise HTTPException(422, "Save between one and four photos")
+                    if not 0 <= len(retained) + len(new_files) <= 4:
+                        raise HTTPException(422, "Save at most four photos")
                 if not retained <= old_ids:
                     raise HTTPException(409, "Photos have changed. Reload the opportunity.")
                 items = [item for item in old_items if item["photo_id"] in retained]

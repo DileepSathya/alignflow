@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'add_clinic_dialog.dart';
+import 'app_router.dart';
+import 'opportunity_detail_page.dart';
+import 'opportunity_components.dart';
+export 'opportunity_detail_page.dart';
+export 'opportunity_components.dart' show OpportunityStatus;
 import 'add_opportunity_dialog.dart';
 import 'api.dart';
 import 'opportunity_widgets.dart';
@@ -124,9 +128,14 @@ class _OpportunityPageState extends State<OpportunityPage> {
       Navigator.pop(context, row);
       return;
     }
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => OpportunityDetails(
-            api: widget.api, id: row['opportunity_id'] as int)));
+    final router = Router.maybeOf(context)?.routerDelegate;
+    if (router is AppRouter) {
+      await router.openOpportunity(row['opportunity_id'] as int);
+    } else {
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => OpportunityDetails(
+              api: widget.api, id: row['opportunity_id'] as int)));
+    }
     if (mounted) {
       widget.onDataChanged?.call();
       refresh();
@@ -173,8 +182,9 @@ class _OpportunityPageState extends State<OpportunityPage> {
                               fontWeight: FontWeight.w500,
                               color: OpportunityTheme.secondary)),
                       Text(loading ? '—' : value,
-                          style: const TextStyle(
-                              fontSize: 22, fontWeight: FontWeight.w600)),
+                          style: TextStyle(
+                              fontSize: width < 140 ? 20 : 22,
+                              fontWeight: FontWeight.w600)),
                     ]))));
   }
 
@@ -183,47 +193,106 @@ class _OpportunityPageState extends State<OpportunityPage> {
       data: OpportunityTheme.data,
       child: Builder(
           builder: (context) => LayoutBuilder(builder: (context, limits) {
-                final phone = limits.maxWidth < 600 || widget.picker;
-                final tileWidth =
-                    phone ? math.max(0.0, (limits.maxWidth - 24) / 3) : 140.0;
+                final phone =
+                    MediaQuery.sizeOf(context).width < 600 || widget.picker;
+                final gap = phone ? 8.0 : 12.0;
+                final tileWidth = phone
+                    ? math.max(0.0, (limits.maxWidth - gap * 2) / 3)
+                    : 140.0;
                 final states =
                     (summary['states'] as List? ?? []).cast<String>();
-                final inlineFilters = limits.maxWidth >= 664;
-                final locationWidth = inlineFilters
+                final inline = limits.maxWidth >= 664;
+                final locationWidth = inline
                     ? math.max(180.0, (limits.maxWidth - 24) * .26)
-                    : (limits.maxWidth - 12) / 2;
+                    : (limits.maxWidth - gap) / 2;
+                final header = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                          header: true,
+                          child: Text('Opportunity',
+                              style:
+                                  Theme.of(context).textTheme.headlineSmall)),
+                      const SizedBox(height: 4),
+                      const Text('Track clinics from first contact to client.',
+                          style: TextStyle(color: OpportunityTheme.secondary)),
+                    ]);
+                final body = loading
+                    ? skeleton()
+                    : error != null
+                        ? message("Couldn't load opportunities. Try again.",
+                            'Try again', refresh)
+                        : rows.isEmpty
+                            ? ((summary['total'] ?? total) == 0 &&
+                                    !widget.picker
+                                ? message('No opportunities yet',
+                                    'Add new opportunity', add)
+                                : message('No results for these filters',
+                                    'Clear filters', clearFilters))
+                            : phone
+                                ? Column(children: [
+                                    for (final row in rows)
+                                      Padding(
+                                          padding:
+                                              const EdgeInsets.only(bottom: 12),
+                                          child: mobileCard(row))
+                                  ])
+                                : desktopTable(limits.maxWidth);
+                final footer = Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 20, vertical: 14),
+                    child: Row(children: [
+                      Expanded(
+                          child: Text(
+                              'Showing ${loading ? 0 : total} of ${widget.picker ? total : summary['total'] ?? total}',
+                              textAlign:
+                                  phone ? TextAlign.center : TextAlign.left,
+                              style: const TextStyle(
+                                  fontSize: 13,
+                                  color: OpportunityTheme.secondary))),
+                      if (total > 20 || page > 1) ...[
+                        IconButton(
+                            tooltip: 'Previous page',
+                            onPressed: page > 1 && !loading
+                                ? () {
+                                    page--;
+                                    refresh();
+                                  }
+                                : null,
+                            icon: const Icon(Icons.chevron_left)),
+                        Text('Page $page'),
+                        IconButton(
+                            tooltip: 'Next page',
+                            onPressed: page * 20 < total && !loading
+                                ? () {
+                                    page++;
+                                    refresh();
+                                  }
+                                : null,
+                            icon: const Icon(Icons.chevron_right)),
+                      ],
+                    ]));
                 return SingleChildScrollView(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                       if (!widget.picker) ...[
-                        Flex(
-                            direction: phone ? Axis.vertical : Axis.horizontal,
-                            crossAxisAlignment: phone
-                                ? CrossAxisAlignment.stretch
-                                : CrossAxisAlignment.center,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Semantics(
-                                        header: true,
-                                        child: Text('Opportunity',
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .headlineSmall)),
-                                    const SizedBox(height: 4),
-                                    const Text(
-                                        'Track clinics from first contact to client.',
-                                        style: TextStyle(
-                                            color: OpportunityTheme.secondary)),
-                                  ]),
-                              if (phone) const SizedBox(height: 16),
-                              addButton(),
-                            ]),
-                        const SizedBox(height: 24),
-                        Wrap(spacing: 12, runSpacing: 12, children: [
+                        if (phone)
+                          addButton()
+                        else if (limits.maxWidth < 620) ...[
+                          header,
+                          const SizedBox(height: 16),
+                          Align(
+                              alignment: Alignment.centerLeft,
+                              child: addButton())
+                        ] else
+                          Row(children: [
+                            Expanded(child: header),
+                            const SizedBox(width: 16),
+                            addButton()
+                          ]),
+                        SizedBox(height: phone ? 12 : 24),
+                        Wrap(spacing: gap, runSpacing: gap, children: [
                           tile('Total', '${summary['total'] ?? 0}', '',
                               tileWidth),
                           tile(
@@ -234,134 +303,85 @@ class _OpportunityPageState extends State<OpportunityPage> {
                           tile('Clients', '${summary['clients'] ?? 0}',
                               'client', tileWidth),
                         ]),
-                        const SizedBox(height: 24),
+                        SizedBox(height: phone ? 12 : 24),
                       ],
-                      Wrap(spacing: 12, runSpacing: 12, children: [
-                        SizedBox(
-                            width: inlineFilters && !widget.picker
-                                ? limits.maxWidth - 24 - locationWidth * 2
-                                : limits.maxWidth,
-                            child: OpportunityFocusRing(
-                                child: TextField(
-                                    controller: search,
-                                    onChanged: (_) => filter(),
-                                    decoration: const InputDecoration(
-                                        prefixIcon:
-                                            Icon(Icons.search, size: 18),
-                                        hintText:
-                                            'Search clinic, doctor or contact')))),
-                        if (!widget.picker) ...[
-                          SizedBox(
-                              width: locationWidth,
-                              child: OpportunityFocusRing(
-                                  child: DropdownButtonFormField<String>(
-                                      key: ValueKey(state),
-                                      initialValue: state,
-                                      isExpanded: true,
-                                      decoration: const InputDecoration(),
-                                      icon: const Icon(
-                                          Icons.keyboard_arrow_down,
-                                          size: 18),
-                                      items: [
-                                        '',
-                                        ...{
-                                          ...states,
-                                          if (state.isNotEmpty) state
-                                        }
-                                      ]
-                                          .map((value) => DropdownMenuItem(
-                                              value: value,
-                                              child: Text(
-                                                  value.isEmpty
-                                                      ? 'All states'
-                                                      : value,
-                                                  overflow:
-                                                      TextOverflow.ellipsis)))
-                                          .toList(),
-                                      onChanged: (value) {
-                                        setState(() => state = value ?? '');
-                                        filter(immediate: true);
-                                      }))),
-                          SizedBox(
-                              width: locationWidth,
-                              child: OpportunityFocusRing(
-                                  child: TextField(
-                                      controller: city,
-                                      onChanged: (_) => filter(),
-                                      decoration: const InputDecoration(
-                                          hintText: 'City')))),
-                        ],
-                      ]),
-                      const SizedBox(height: 24),
-                      Container(
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                              color: Colors.white,
-                              border:
-                                  Border.all(color: OpportunityTheme.outline),
-                              borderRadius: BorderRadius.circular(14)),
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (loading)
-                                  skeleton()
-                                else if (error != null)
-                                  message('Unable to load opportunities.',
-                                      'Try again', refresh)
-                                else if (rows.isEmpty)
-                                  (total == 0 &&
-                                          (summary['total'] ?? 0) == 0 &&
-                                          !widget.picker
-                                      ? message('No opportunities yet',
-                                          'Add new opportunity', add)
-                                      : message('No results for these filters',
-                                          'Clear filters', clearFilters))
-                                else if (phone) ...[
-                                  for (final row in rows) mobileCard(row)
-                                ] else
-                                  desktopTable(limits.maxWidth),
-                                Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 20, vertical: 14),
-                                    decoration: const BoxDecoration(
-                                        border: Border(
-                                            top: BorderSide(
-                                                color:
-                                                    OpportunityTheme.outline))),
-                                    child: Row(children: [
-                                      Expanded(
-                                          child: Text(
-                                              'Showing ${loading ? 0 : total} of ${widget.picker ? total : summary['total'] ?? total}',
-                                              style: const TextStyle(
-                                                  fontSize: 13,
-                                                  color: OpportunityTheme
-                                                      .secondary))),
-                                      if (total > 20 || page > 1) ...[
-                                        IconButton(
-                                            tooltip: 'Previous page',
-                                            onPressed: page > 1 && !loading
-                                                ? () {
-                                                    page--;
-                                                    refresh();
-                                                  }
-                                                : null,
-                                            icon:
-                                                const Icon(Icons.chevron_left)),
-                                        Text('Page $page'),
-                                        IconButton(
-                                            tooltip: 'Next page',
-                                            onPressed:
-                                                page * 20 < total && !loading
-                                                    ? () {
-                                                        page++;
-                                                        refresh();
-                                                      }
-                                                    : null,
-                                            icon: const Icon(
-                                                Icons.chevron_right)),
-                                      ],
-                                    ])),
-                              ])),
+                      Wrap(
+                          spacing: gap,
+                          runSpacing: phone ? 12 : 12,
+                          children: [
+                            SizedBox(
+                                width: inline && !widget.picker
+                                    ? limits.maxWidth - 24 - locationWidth * 2
+                                    : limits.maxWidth,
+                                child: OpportunityFocusRing(
+                                    child: TextField(
+                                        controller: search,
+                                        onChanged: (_) => filter(),
+                                        decoration: const InputDecoration(
+                                            prefixIcon:
+                                                Icon(Icons.search, size: 18),
+                                            hintText:
+                                                'Search clinic, doctor or contact')))),
+                            if (!widget.picker) ...[
+                              SizedBox(
+                                  width: locationWidth,
+                                  child: OpportunityFocusRing(
+                                      child: DropdownButtonFormField<String>(
+                                          key: ValueKey(state),
+                                          initialValue: state,
+                                          isExpanded: true,
+                                          decoration: const InputDecoration(),
+                                          icon: const Icon(
+                                              Icons.keyboard_arrow_down,
+                                              size: 18),
+                                          items: [
+                                            '',
+                                            ...{
+                                              ...states,
+                                              if (state.isNotEmpty) state
+                                            }
+                                          ]
+                                              .map((value) => DropdownMenuItem(
+                                                  value: value,
+                                                  child: Text(
+                                                      value.isEmpty
+                                                          ? 'All states'
+                                                          : value,
+                                                      overflow: TextOverflow
+                                                          .ellipsis)))
+                                              .toList(),
+                                          onChanged: (value) {
+                                            setState(() => state = value ?? '');
+                                            filter(immediate: true);
+                                          }))),
+                              SizedBox(
+                                  width: locationWidth,
+                                  child: OpportunityFocusRing(
+                                      child: TextField(
+                                          controller: city,
+                                          onChanged: (_) => filter(),
+                                          decoration: const InputDecoration(
+                                              hintText: 'City')))),
+                            ],
+                          ]),
+                      SizedBox(height: phone ? 16 : 24),
+                      if (phone) ...[body, footer] else
+                        Container(
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(
+                                color: Colors.white,
+                                border:
+                                    Border.all(color: OpportunityTheme.outline),
+                                borderRadius: BorderRadius.circular(14)),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  body,
+                                  const Divider(
+                                      height: 1,
+                                      color: OpportunityTheme.outline),
+                                  footer
+                                ])),
                     ]));
               })));
   Widget message(String text, String action, VoidCallback callback) => Padding(
@@ -504,330 +524,41 @@ class _OpportunityPageState extends State<OpportunityPage> {
       child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: child));
-  Widget mobileCard(Map<String, dynamic> row) => Padding(
-      padding: const EdgeInsets.all(6),
-      child: Material(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          child: InkWell(
-              onTap: () => open(row),
-              borderRadius: BorderRadius.circular(10),
-              child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(children: [
-                          Expanded(child: cell(row['clinic_name'], bold: true)),
-                          const SizedBox(width: 8),
-                          OpportunityStatus(row['status'] == 'client')
-                        ]),
-                        const SizedBox(height: 12),
-                        cell('${row['doctor_name']} · ${row['city']}'),
-                        const SizedBox(height: 4),
-                        cell(row['contact_number']),
-                        const SizedBox(height: 8),
-                        cell(opportunityDate(row['created_at']),
-                            secondary: true),
-                      ])))));
-}
-
-class OpportunityStatus extends StatelessWidget {
-  const OpportunityStatus(this.client, {super.key});
-  final bool client;
-  @override
-  Widget build(BuildContext context) {
-    final color =
-        client ? OpportunityTheme.clientText : OpportunityTheme.opportunityText;
-    return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-            color: client
-                ? OpportunityTheme.clientBg
-                : OpportunityTheme.opportunityBg,
-            borderRadius: BorderRadius.circular(999)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-          const SizedBox(width: 6),
-          Text(client ? 'Client' : 'Opportunity',
-              style: TextStyle(
-                  fontSize: 12, fontWeight: FontWeight.w600, color: color)),
-        ]));
-  }
-}
-
-class OpportunityDetails extends StatefulWidget {
-  const OpportunityDetails({super.key, required this.api, required this.id});
-  final Api api;
-  final int id;
-
-  @override
-  State<OpportunityDetails> createState() => _OpportunityDetailsState();
-}
-
-class _OpportunityDetailsState extends State<OpportunityDetails> {
-  Map<String, dynamic>? detail;
-  List<Map<String, dynamic>> notes = [];
-  String? next, detailError, noteError;
-  bool loadingNotes = false;
-  String get path => '/api/opportunities/${widget.id}';
-
-  @override
-  void initState() {
-    super.initState();
-    load();
-    loadNotes();
-  }
-
-  Future<void> load() async {
-    try {
-      final result = await widget.api.request('GET', path);
-      if (mounted)
-        setState(() {
-          detail = result;
-          detailError = null;
-        });
-    } catch (e) {
-      if (mounted) setState(() => detailError = e.toString());
-    }
-  }
-
-  Future<void> loadNotes({bool more = false}) async {
-    setState(() {
-      loadingNotes = true;
-      noteError = null;
-    });
-    try {
-      final result = await widget.api
-          .request('GET', '$path/notes${more ? '?before=$next' : ''}');
-      if (!mounted) return;
-      setState(() {
-        notes = [
-          if (more) ...notes,
-          ...(result['notes'] as List).cast<Map<String, dynamic>>()
-        ];
-        next = result['next'] as String?;
-      });
-    } catch (e) {
-      if (mounted) setState(() => noteError = e.toString());
-    } finally {
-      if (mounted) setState(() => loadingNotes = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final row = detail?['opportunity'] as Map<String, dynamic>?;
-    final photos = (detail?['photos'] as List?) ?? [];
-    final client = row?['status'] == 'client';
-    return Scaffold(
-      appBar:
-          AppBar(title: Text(row?['clinic_name'] as String? ?? 'Opportunity')),
-      body: detailError != null
-          ? Center(
-              child: ListTile(
-                  title: Text(detailError!),
-                  trailing:
-                      TextButton(onPressed: load, child: const Text('Retry'))))
-          : row == null
-              ? const Center(child: CircularProgressIndicator())
-              : Center(
-                  child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 900),
-                  child: ListView(padding: const EdgeInsets.all(20), children: [
-                    Wrap(
-                        spacing: 10,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          OpportunityStatus(client),
-                          if (!client) ...[
-                            OutlinedButton(
-                                onPressed: () async {
-                                  if (await showDialog<bool>(
-                                              context: context,
-                                              barrierDismissible: false,
-                                              builder: (_) =>
-                                                  AddOpportunityDialog(
-                                                      api: widget.api,
-                                                      initial: row,
-                                                      photos: [
-                                                        for (final photo
-                                                            in photos)
-                                                          photo['photo_id']
-                                                              as String
-                                                      ])) ==
-                                          true &&
-                                      mounted) {
-                                    load();
-                                  }
-                                },
-                                child: const Text('Edit')),
-                            FilledButton.tonal(
-                                onPressed: () async {
-                                  if (await showDialog<bool>(
-                                              context: context,
-                                              barrierDismissible: false,
-                                              builder: (_) => AddClinicDialog(
-                                                  api: widget.api,
-                                                  initialOpportunity: row)) ==
-                                          true &&
-                                      mounted) {
-                                    load();
-                                  }
-                                },
-                                child: const Text('Convert to Clinic')),
-                          ],
-                        ]),
-                    Text(
-                        'Created ${opportunityDate(row['created_at'])}${row['creator_name'] == null ? '' : ' by ${row['creator_name']}'}'),
-                    const SizedBox(height: 16),
-                    for (final field in const {
-                      'doctor_name': 'Doctor',
-                      'contact_number': 'Contact',
-                      'email': 'Email',
-                      'address': 'Address',
-                      'state': 'State',
-                      'city': 'City',
-                    }.entries)
-                      ListTile(
-                          dense: true,
-                          title: Text(field.value),
-                          subtitle: Text('${row[field.key] ?? '—'}')),
-                    Text('Photos',
-                        style: Theme.of(context).textTheme.titleLarge),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      for (final photo in photos)
-                        InkWell(
-                          key: ValueKey(photo['photo_id']),
-                          onTap: () => showDialog<void>(
-                              context: context,
-                              builder: (_) => Dialog(
-                                    child: SizedBox(
-                                        width: 720,
-                                        height: 540,
-                                        child: InteractiveViewer(
-                                            child: OpportunityImage(
-                                                api: widget.api,
-                                                id: widget.id,
-                                                photoId: photo['photo_id']
-                                                    as String))),
-                                  )),
-                          child: SizedBox(
-                              width: 116,
-                              height: 96,
-                              child: OpportunityImage(
-                                  api: widget.api,
-                                  id: widget.id,
-                                  photoId: photo['photo_id'] as String)),
-                        ),
-                    ]),
-                    const Divider(),
+  Widget mobileCard(Map<String, dynamic> row) => Material(
+      color: Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: OpportunityTheme.outline)),
+      child: InkWell(
+          onTap: () => open(row),
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     Row(children: [
-                      Expanded(
-                          child: Text('Follow-up history',
-                              style: Theme.of(context).textTheme.titleLarge)),
-                      TextButton.icon(
-                          onPressed: loadingNotes
-                              ? null
-                              : () async {
-                                  if (await showDialog<bool>(
-                                              context: context,
-                                              barrierDismissible: false,
-                                              builder: (_) => _AddNoteDialog(
-                                                  api: widget.api,
-                                                  path: path)) ==
-                                          true &&
-                                      mounted) {
-                                    loadNotes();
-                                  }
-                                },
-                          icon: const Icon(Icons.add),
-                          label: const Text('Add New Note')),
+                      Expanded(child: clinic(row)),
+                      const SizedBox(width: 8),
+                      OpportunityStatus(row['status'] == 'client')
                     ]),
-                    for (final note in notes)
-                      Card(
-                          child: ListTile(
-                        title: Text('${note['content']}'),
-                        subtitle: Text(
-                            '${note['author']} · ${opportunityDate(note['created_at'])}'),
-                      )),
-                    if (loadingNotes) const LinearProgressIndicator(),
-                    if (!loadingNotes && notes.isEmpty && noteError == null)
-                      const Text('No follow-up notes yet.'),
-                    if (noteError != null)
-                      ListTile(
-                          title: Text(noteError!),
-                          trailing: TextButton(
-                              onPressed: () => loadNotes(more: next != null),
-                              child: const Text('Retry'))),
-                    if (next != null && !loadingNotes && noteError == null)
-                      TextButton(
-                          onPressed: () => loadNotes(more: true),
-                          child: const Text('Load older notes')),
-                  ]),
-                )),
-    );
-  }
-}
-
-class _AddNoteDialog extends StatefulWidget {
-  const _AddNoteDialog({required this.api, required this.path});
-  final Api api;
-  final String path;
-  @override
-  State<_AddNoteDialog> createState() => _AddNoteDialogState();
-}
-
-class _AddNoteDialogState extends State<_AddNoteDialog> {
-  final controller = TextEditingController();
-  final form = GlobalKey<FormState>();
-  String? error;
-  bool saving = false;
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> save() async {
-    if (!form.currentState!.validate()) return;
-    setState(() {
-      saving = true;
-      error = null;
-    });
-    try {
-      await widget.api.request(
-          'POST', '${widget.path}/notes', {'content': controller.text.trim()});
-      if (mounted) Navigator.pop(context, true);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    } finally {
-      if (mounted) setState(() => saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-      canPop: !saving,
-      child: AlertDialog(
-        title: const Text('Add New Note'),
-        content: Form(
-            key: form,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              NoteField(
-                  controller: controller, requiredNote: true, enabled: !saving),
-              if (error != null) Text(error!),
-            ])),
-        actions: [
-          TextButton(
-              onPressed: saving ? null : () => Navigator.pop(context),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: saving ? null : save,
-              child: Text(saving ? 'Saving…' : 'Add Note')),
-        ],
-      ));
+                    const SizedBox(height: 16),
+                    LayoutBuilder(
+                        builder: (context, bounds) =>
+                            Wrap(spacing: 16, runSpacing: 12, children: [
+                              for (final field in {
+                                'doctor_name': 'Doctor',
+                                'city': 'City',
+                                'contact_number': 'Contact',
+                                'created_at': 'Created'
+                              }.entries)
+                                SizedBox(
+                                    width: (bounds.maxWidth - 16) / 2,
+                                    child: LabelValue(
+                                        label: field.value,
+                                        value: field.key == 'created_at'
+                                            ? opportunityDate(row[field.key])
+                                            : '${row[field.key] ?? '—'}')),
+                            ])),
+                  ]))));
 }

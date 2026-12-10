@@ -15,6 +15,7 @@ import 'qc_orders_page.dart';
 import 'dispatch_page.dart';
 import 'team_page.dart';
 import 'sidebar_counts.dart';
+import 'opportunity_detail_page.dart';
 
 class AppRoutePath {
   final String path;
@@ -79,7 +80,9 @@ class AppRouter extends RouterDelegate<AppRoutePath>
     final role = value['role'] as String;
     final prefix =
         role == 'clinic_admin' || role == 'clinician' ? '/clinic/' : '/$role/';
-    if (!path.startsWith(prefix)) path = baseFor(role);
+    final opportunityAlias = (role == 'marketing' || role == 'admin') &&
+        (path == '/opportunities' || path.startsWith('/opportunities/'));
+    if (!path.startsWith(prefix) && !opportunityAlias) path = baseFor(role);
     notifyListeners();
   }
 
@@ -110,6 +113,15 @@ class AppRouter extends RouterDelegate<AppRoutePath>
     _detailClosed = Completer<void>();
     path =
         '$section/order/${Uri.encodeComponent(orderId)}${qcMode ? '/qc' : ''}';
+    notifyListeners();
+    return _detailClosed!.future;
+  }
+
+  Future<void> openOpportunity(int id) {
+    _finishDetail();
+    _detailClosed = Completer<void>();
+    final role = user!['role'] as String;
+    path = '/$role/opportunities/$id';
     notifyListeners();
     return _detailClosed!.future;
   }
@@ -170,12 +182,24 @@ class AppRouter extends RouterDelegate<AppRoutePath>
     };
     final routeUri = Uri.parse(path);
     var effectivePath = routeUri.path;
+    if ((role == 'marketing' || role == 'admin') &&
+        (effectivePath == '/opportunities' ||
+            effectivePath.startsWith('/opportunities/'))) {
+      effectivePath = '/$role$effectivePath';
+    }
     if (!effectivePath.startsWith(allowedPrefix)) effectivePath = baseFor(role);
     final parts = effectivePath.split('/');
+    final opportunityDetail = (role == 'marketing' || role == 'admin') &&
+        parts.length == 4 &&
+        parts[2] == 'opportunities';
+    final opportunityId =
+        opportunityDetail ? int.tryParse(parts[3]) ?? -1 : null;
     final orderIndex = parts.indexOf('order');
-    final sectionPath = orderIndex >= 0
-        ? '/${parts.sublist(1, orderIndex).join('/')}'
-        : effectivePath;
+    final sectionPath = opportunityDetail
+        ? '/$role/opportunities'
+        : orderIndex >= 0
+            ? '/${parts.sublist(1, orderIndex).join('/')}'
+            : effectivePath;
     final validSections = switch (role) {
       'admin' => [
           '/admin/orders',
@@ -187,7 +211,11 @@ class AppRouter extends RouterDelegate<AppRoutePath>
           '/admin/opportunities',
           '/admin/performance'
         ],
-      'marketing' => ['/marketing/opportunities', '/marketing/orders', '/marketing/clinics'],
+      'marketing' => [
+          '/marketing/opportunities',
+          '/marketing/orders',
+          '/marketing/clinics'
+        ],
       'clinic_admin' => [
           '/clinic/dashboard',
           '/clinic/orders',
@@ -210,76 +238,118 @@ class AppRouter extends RouterDelegate<AppRoutePath>
         : null;
     final workspace = safeSection == issuePath
         ? Scaffold(
-            appBar: AppBar(title: const Text('Issue queue'), leading: IconButton(
-                tooltip: 'Back to workspace', icon: const Icon(Icons.arrow_back),
-                onPressed: () => go(baseFor(role)))),
-            body: SafeArea(child: Padding(padding: const EdgeInsets.all(16),
-              child: OrdersPage(api: api, user: user!, clinics: const [],
-                  dashboardFilters: const {'issue_queue': 'true'}))))
+            appBar: AppBar(
+                title: const Text('Issue queue'),
+                leading: IconButton(
+                    tooltip: 'Back to workspace',
+                    icon: const Icon(Icons.arrow_back),
+                    onPressed: () => go(baseFor(role)))),
+            body: SafeArea(
+                child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: OrdersPage(
+                        api: api,
+                        user: user!,
+                        clinics: const [],
+                        dashboardFilters: const {'issue_queue': 'true'}))))
         : switch (role) {
-      'admin' => AdminWorkspace(
-          api: api,
-          user: user!,
-          onLogout: logout,
-          initialSection: const {
-            '/admin/orders': 'All orders',
-            '/admin/planning': 'Planning',
-            '/admin/production': 'Production',
-            '/admin/qc': 'QC',
-            '/admin/users': 'Users',
-            '/admin/clinics': 'Clinics',
-            '/admin/opportunities': 'Opportunity',
-            '/admin/performance': 'Performance'
-          }[safeSection]!),
-      'marketing' => MarketingPage(
-          api: api,
-          user: user!,
-          onLogout: logout,
-          initialSection:
-              const {'/marketing/clinics': 'Clinics', '/marketing/orders': 'Orders'}[safeSection] ?? 'Opportunity'),
-      'clinic_admin' || 'clinician' => ClinicWorkspace(
-          api: api,
-          user: user!,
-          onLogout: logout,
-          initialFilters: safeSection == '/clinic/orders'
-              ? routeUri.queryParameters : const {},
-          initialSection: const {
-            '/clinic/dashboard': 'Dashboard',
-            '/clinic/orders': 'Orders',
-            '/clinic/clinicians': 'Doctors'
-          }[safeSection]!),
-      'planning' || 'production' when safeSection.endsWith('/qc') =>
-        QcOrdersPage(api: api, user: user!, onLogout: logout),
-      'planning' => CadOrdersPage(api: api, user: user!, onLogout: logout),
-      'production' => LabOrdersPage(api: api, user: user!, onLogout: logout),
-      'dispatch' => DispatchPage(api: api, user: user!, onLogout: logout,
-          viewingDetails: orderId != null,
-          showDispatched: safeSection == '/dispatch/dispatched-orders'),
-      _ => TeamPage(api: api, user: user!, onLogout: logout),
-    };
+            'admin' => AdminWorkspace(
+                api: api,
+                user: user!,
+                onLogout: logout,
+                initialSection: const {
+                  '/admin/orders': 'All orders',
+                  '/admin/planning': 'Planning',
+                  '/admin/production': 'Production',
+                  '/admin/qc': 'QC',
+                  '/admin/users': 'Users',
+                  '/admin/clinics': 'Clinics',
+                  '/admin/opportunities': 'Opportunity',
+                  '/admin/performance': 'Performance'
+                }[safeSection]!),
+            'marketing' => MarketingPage(
+                api: api,
+                user: user!,
+                onLogout: logout,
+                initialSection: const {
+                      '/marketing/clinics': 'Clinics',
+                      '/marketing/orders': 'Orders'
+                    }[safeSection] ??
+                    'Opportunity'),
+            'clinic_admin' || 'clinician' => ClinicWorkspace(
+                api: api,
+                user: user!,
+                onLogout: logout,
+                initialFilters: safeSection == '/clinic/orders'
+                    ? routeUri.queryParameters
+                    : const {},
+                initialSection: const {
+                  '/clinic/dashboard': 'Dashboard',
+                  '/clinic/orders': 'Orders',
+                  '/clinic/clinicians': 'Doctors'
+                }[safeSection]!),
+            'planning' ||
+            'production' when safeSection.endsWith('/qc') =>
+              QcOrdersPage(api: api, user: user!, onLogout: logout),
+            'planning' =>
+              CadOrdersPage(api: api, user: user!, onLogout: logout),
+            'production' =>
+              LabOrdersPage(api: api, user: user!, onLogout: logout),
+            'dispatch' => DispatchPage(
+                api: api,
+                user: user!,
+                onLogout: logout,
+                viewingDetails: orderId != null,
+                showDispatched: safeSection == '/dispatch/dispatched-orders'),
+            _ => TeamPage(api: api, user: user!, onLogout: logout),
+          };
     return Navigator(
       key: navigatorKey,
       pages: [
-        MaterialPage<void>(key: ValueKey(safeSection), child: safeSection == issuePath ? workspace :
-          Scaffold(body: workspace, bottomNavigationBar: SafeArea(
-            child: Align(heightFactor: 1, alignment: Alignment.centerRight, child: TextButton.icon(
-              onPressed: () => go(issuePath), icon: const Icon(Icons.assignment_outlined),
-              label: const Text('Issue queue')))))),
+        MaterialPage<void>(
+            key: ValueKey(safeSection),
+            child: safeSection == issuePath ||
+                    (role == 'marketing' &&
+                        safeSection == '/marketing/opportunities')
+                ? workspace
+                : Scaffold(
+                    body: workspace,
+                    bottomNavigationBar: SafeArea(
+                        child: Align(
+                            heightFactor: 1,
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                                onPressed: () => go(issuePath),
+                                icon: const Icon(Icons.assignment_outlined),
+                                label: const Text('Issue queue')))))),
+        if (opportunityId != null)
+          MaterialPage<void>(
+              key: ValueKey('opportunity:$opportunityId'),
+              child: OpportunityDetails(api: api, id: opportunityId)),
         if (orderId != null)
           MaterialPage<void>(
               key: ValueKey('order:$orderId'),
-              child: role == 'dispatch' ? DispatchDetailsPage(api: api, orderId: orderId) : OrderDetailPage(
-                  api: api,
-                  orderId: orderId,
-                  role: role,
-                  userId: role == 'admin' ||
-                          (role == 'planning' && safeSection != '/planning/qc')
-                      ? user!['id'] as int
-                      : null,
-                  openIssues: safeSection == issuePath,
-                  qcMode: parts.last == 'qc')),
+              child: role == 'dispatch'
+                  ? DispatchDetailsPage(api: api, orderId: orderId)
+                  : OrderDetailPage(
+                      api: api,
+                      orderId: orderId,
+                      role: role,
+                      userId: role == 'admin' ||
+                              (role == 'planning' &&
+                                  safeSection != '/planning/qc')
+                          ? user!['id'] as int
+                          : null,
+                      openIssues: safeSection == issuePath,
+                      qcMode: parts.last == 'qc')),
       ],
       onDidRemovePage: (page) {
+        if (opportunityId != null &&
+            page.key == ValueKey('opportunity:$opportunityId')) {
+          _finishDetail();
+          path = safeSection;
+          notifyListeners();
+        }
         if (orderId != null &&
             page.key == ValueKey('order:$orderId') &&
             path.contains('/order/')) {

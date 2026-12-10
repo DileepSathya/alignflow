@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import 'api.dart';
 
@@ -46,22 +47,7 @@ int noteWords(String input) =>
 String opportunityDate(Object? value) {
   final date = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
   if (date == null) return '';
-  String two(int n) => n.toString().padLeft(2, '0');
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec'
-  ];
-  return '${date.day} ${months[date.month - 1]} ${date.year}, ${two(date.hour)}:${two(date.minute)}';
+  return DateFormat('d MMM y, HH:mm').format(date);
 }
 
 class NoteField extends StatelessWidget {
@@ -82,6 +68,7 @@ class NoteField extends StatelessWidget {
           minLines: 2,
           maxLines: 5,
           decoration: InputDecoration(
+              constraints: const BoxConstraints(minHeight: 120),
               labelText: 'Note',
               counterText: '${noteWords(value.text)} / 400 words'),
           validator: (value) {
@@ -96,10 +83,15 @@ class NoteField extends StatelessWidget {
 
 class OpportunityImage extends StatefulWidget {
   const OpportunityImage(
-      {super.key, required this.api, required this.id, required this.photoId});
+      {super.key,
+      required this.api,
+      required this.id,
+      required this.photoId,
+      this.fit = BoxFit.contain});
   final Api api;
   final int id;
   final String photoId;
+  final BoxFit fit;
   @override
   State<OpportunityImage> createState() => _OpportunityImageState();
 }
@@ -115,7 +107,7 @@ class _OpportunityImageState extends State<OpportunityImage> {
             return const Center(child: Icon(Icons.broken_image_outlined));
           if (!snapshot.hasData)
             return const Center(child: CircularProgressIndicator());
-          return Image.memory(snapshot.data!, fit: BoxFit.contain);
+          return Image.memory(snapshot.data!, fit: widget.fit);
         },
       );
 }

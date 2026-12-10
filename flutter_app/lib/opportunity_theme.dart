@@ -19,8 +19,12 @@ abstract final class OpportunityTheme {
         fontFamily: 'Inter',
         colorScheme: ColorScheme.fromSeed(seedColor: primary).copyWith(
             primary: primary,
+            onPrimary: Colors.white,
             surface: Colors.white,
+            surfaceContainerLowest: muted,
             onSurface: ink,
+            onSurfaceVariant: secondary,
+            outlineVariant: outline,
             outline: outlineStrong),
         scaffoldBackgroundColor: background);
     final button = ButtonStyle(
@@ -42,6 +46,7 @@ abstract final class OpportunityTheme {
                 ? const BorderSide(color: focus, width: 3)
                 : null));
     return base.copyWith(
+      extensions: const [OpportunityColors()],
       textTheme: base.textTheme
           .apply(bodyColor: ink, displayColor: ink)
           .copyWith(
@@ -89,6 +94,55 @@ abstract final class OpportunityTheme {
       textButtonTheme: TextButtonThemeData(style: button),
     );
   }
+}
+
+@immutable
+class OpportunityColors extends ThemeExtension<OpportunityColors> {
+  const OpportunityColors(
+      {this.clientBackground = OpportunityTheme.clientBg,
+      this.clientForeground = OpportunityTheme.clientText,
+      this.opportunityBackground = OpportunityTheme.opportunityBg,
+      this.opportunityForeground = OpportunityTheme.opportunityText,
+      this.tileBorder = OpportunityTheme.primary,
+      this.tileSurface = Colors.white});
+  final Color clientBackground,
+      clientForeground,
+      opportunityBackground,
+      opportunityForeground,
+      tileBorder,
+      tileSurface;
+  @override
+  OpportunityColors copyWith(
+          {Color? clientBackground,
+          Color? clientForeground,
+          Color? opportunityBackground,
+          Color? opportunityForeground,
+          Color? tileBorder,
+          Color? tileSurface}) =>
+      OpportunityColors(
+          clientBackground: clientBackground ?? this.clientBackground,
+          clientForeground: clientForeground ?? this.clientForeground,
+          opportunityBackground:
+              opportunityBackground ?? this.opportunityBackground,
+          opportunityForeground:
+              opportunityForeground ?? this.opportunityForeground,
+          tileBorder: tileBorder ?? this.tileBorder,
+          tileSurface: tileSurface ?? this.tileSurface);
+  @override
+  OpportunityColors lerp(covariant OpportunityColors? other, double t) =>
+      other == null
+          ? this
+          : OpportunityColors(
+              clientBackground:
+                  Color.lerp(clientBackground, other.clientBackground, t)!,
+              clientForeground:
+                  Color.lerp(clientForeground, other.clientForeground, t)!,
+              opportunityBackground: Color.lerp(
+                  opportunityBackground, other.opportunityBackground, t)!,
+              opportunityForeground: Color.lerp(
+                  opportunityForeground, other.opportunityForeground, t)!,
+              tileBorder: Color.lerp(tileBorder, other.tileBorder, t)!,
+              tileSurface: Color.lerp(tileSurface, other.tileSurface, t)!);
 }
 
 /// Paints a focus halo without changing the field's layout or touch target.

@@ -136,7 +136,7 @@ void main() {
     api.fail = true;
     await tester.tap(find.text('Clients'));
     await tester.pumpAndSettle();
-    expect(find.text('Unable to load opportunities.'), findsOneWidget);
+    expect(find.text("Couldn't load opportunities. Try again."), findsOneWidget);
     api.fail = false;
     api.records.clear();
     await tester.tap(find.text('Try again'));

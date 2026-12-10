@@ -330,6 +330,28 @@ class _MarketingPageState extends State<MarketingPage> {
                         ]))))));
   }
 
+  Widget? phoneNavigation() {
+    if (MediaQuery.sizeOf(context).width >= 600) return null;
+    const sections = ['Opportunity', 'Orders', 'Clinics'];
+    return NavigationBar(
+        backgroundColor: Colors.white,
+        indicatorColor: OpportunityTheme.tint,
+        selectedIndex: sections.indexOf(section).clamp(0, 2),
+        onDestinationSelected: (index) => AppRouter.of(context).go(const [
+              '/marketing/opportunities',
+              '/marketing/orders',
+              '/marketing/clinics'
+            ][index]),
+        destinations: const [
+          NavigationDestination(
+              icon: Icon(Icons.handshake_outlined), label: 'Opportunity'),
+          NavigationDestination(
+              icon: Icon(Icons.receipt_long_outlined), label: 'Orders'),
+          NavigationDestination(
+              icon: Icon(Icons.home_work_outlined), label: 'Clients'),
+        ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final narrow = MediaQuery.sizeOf(context).width <= 800;
@@ -350,6 +372,7 @@ class _MarketingPageState extends State<MarketingPage> {
             title: section,
             sidebarWidth: 248,
             compactBreakpoint: 800,
+            bottomNavigationBar: phoneNavigation(),
             content: Padding(
               padding: MediaQuery.sizeOf(context).width <= 800
                   ? const EdgeInsets.all(16)
@@ -376,6 +399,7 @@ class _MarketingPageState extends State<MarketingPage> {
         title: section,
         sidebarWidth: 248,
         compactBreakpoint: 800,
+        bottomNavigationBar: phoneNavigation(),
         content: Padding(
             padding: EdgeInsets.all(narrow ? 16 : 24),
             child: section == 'Orders'
