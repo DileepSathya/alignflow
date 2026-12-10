@@ -14,3 +14,4 @@ data/
 .venv312.broken-20261201-120952/
 .dart_appdata/
 .pub_cache/
+.tmp_appdata
