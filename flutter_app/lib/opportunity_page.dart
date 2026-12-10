@@ -119,6 +119,8 @@ class _OpportunityPageState extends State<OpportunityPage> {
             true &&
         mounted) {
       widget.onDataChanged?.call();
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Opportunity added')));
       filter(immediate: true);
     }
   }
