@@ -88,7 +88,8 @@ class _UploadApi extends _PlanApi {
       String? issueId,
       String? category,
       int? scanVersion,
-      int? planVersion}) async {
+      int? planVersion,
+      int? imageVersion}) async {
     versions.add(planVersion);
     if (file.name == 'second.png' && fail) {
       fail = false;
@@ -175,6 +176,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.uploaded, ['first.png', 'second.png']);
     expect(api.versions, [1, 1, 1]);
+    await tester.pump(const Duration(seconds: 6));
   });
 
   for (final versionAfterIssue in [true, false]) {
@@ -231,10 +233,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(
           find.widgetWithText(OutlinedButton, 'Upload video'), findsOneWidget);
-      final fields = find.descendant(
-          of: find.byType(PlanCounts), matching: find.byType(TextFormField));
-      for (var i = 0; i < 5; i++) {
-        await tester.enterText(fields.at(i), i.toString());
+      const labels = ['Upper templates', 'Lower templates',
+        'Upper aligners', 'Lower aligners', 'Retainers'];
+      for (var i = 0; i < labels.length; i++) {
+        final field = find.descendant(
+            of: find.ancestor(of: find.text(labels[i]),
+                matching: find.byType(Column)).first,
+            matching: find.byType(TextFormField));
+        await tester.enterText(field, i.toString());
       }
       if (immediate) {
         await tester.tap(find.text('Submit plan'));

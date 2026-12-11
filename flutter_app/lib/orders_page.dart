@@ -1373,6 +1373,26 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     'issues',
   };
   String? selectedCaseDocument;
+  String? mobileSection;
+
+  // Keep mobile sections in the order's state tree so state changes are visible
+  // immediately. Local history preserves app-bar and system Back navigation.
+  void openMobileSection(String section) {
+    setState(() => mobileSection = section);
+    ModalRoute.of(context)!
+        .addLocalHistoryEntry(LocalHistoryEntry(onRemove: () {
+      if (!mounted) return;
+      setState(() => mobileSection = null);
+      if (collapsedSections.contains('issues')) issuePoll?.cancel();
+    }));
+    if (section == 'issues') {
+      issuePoll?.cancel();
+      issuePoll =
+          Timer.periodic(const Duration(seconds: 10), (_) => pollIssues());
+      unawaited(pollIssues());
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1506,6 +1526,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
 
   Future<void> action(String method, String path,
       [Map<String, dynamic>? body]) async {
+    if (busy) return;
     setState(() {
       busy = true;
       error = null;
@@ -2004,6 +2025,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
   }
 
   Future<void> raiseIssue() async {
+    if (busy) return;
     final description = issueText.text.trim();
     if (description.isEmpty) {
       setState(() => issueError = 'Describe the issue before submitting.');
@@ -2101,7 +2123,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                 issueText.clear();
                               }
                             }))),
-          if (issueError != null) const SizedBox.shrink(),
+          if (issueError != null)
+            Text(issueError!, style: const TextStyle(color: Color(0xFFB3261E))),
           Align(
               alignment: Alignment.centerRight,
               child: FilledButton(
@@ -2111,8 +2134,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                               savedIssueId == null)
                       ? null
                       : raiseIssue,
-                  child: Text(
-                      savedIssueId == null ? 'Raise issue' : 'Retry upload'))),
+                  child: Text(busy
+                      ? 'Please wait…'
+                      : savedIssueId == null
+                          ? 'Raise issue'
+                          : 'Retry upload'))),
         ],
       );
 
@@ -2122,7 +2148,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
   }
 
   bool get issuesVisible =>
-      !collapsedSections.contains('issues') &&
+      (mobileSection == 'issues' ||
+          (mobileSection == null && !collapsedSections.contains('issues'))) &&
       ModalRoute.of(context)?.isCurrent == true &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
@@ -3323,15 +3350,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 fontWeight: FontWeight.w600,
                 color: Color(0xFF1B3A6B))),
         trailing: const Icon(Icons.chevron_right, size: 18),
-        onTap: () {
-          Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (context) => Scaffold(
-                  appBar: AppBar(title: Text(title)),
-                  body: SafeArea(
-                      child: ListView(
-                          padding: const EdgeInsets.all(16),
-                          children: [child])))));
-        },
+        onTap: () => openMobileSection(section),
       );
     }
     final content = Padding(
@@ -3653,10 +3672,20 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 ])),
           ]);
     final Widget mobileBatches = batchesCard;
+    Widget? mobileContent;
+    String? mobileTitle;
+    Widget sectionPanel(String title, Widget child, {required String section}) {
+      if (mobileSection == section) {
+        mobileContent = child;
+        mobileTitle = title;
+      }
+      return panel(title, child, section: section);
+    }
+
     final sectionWidgets = data == null
         ? <Widget>[]
         : <Widget>[
-            panel(
+            sectionPanel(
                 'patient & Casenotes',
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Name: ${data['patient_name']}'),
@@ -3676,7 +3705,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         label: const Text('Edit patient')),
                 ]),
                 section: 'patient'),
-            panel(
+            sectionPanel(
                 'Clinic (view only)',
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Name: ${(data['clinic'] as Map)['name']}'),
@@ -3687,7 +3716,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       'Business address: ${(data['clinic'] as Map)['business_address']}'),
                 ]),
                 section: 'clinic'),
-            panel('Case Documents',
+            sectionPanel('Case Documents',
                 LayoutBuilder(builder: (context, constraints) {
               final columns = constraints.maxWidth >= 780
                   ? 3
@@ -3743,7 +3772,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                   ]);
             }), section: 'case_documents'),
             documentPanel(data, 'plan'),
-            panel(
+            sectionPanel(
                 'Comments (${(data['comments'] as List).length})',
                 Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3779,7 +3808,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                 child: const Text('Post comment'))),
                     ]),
                 section: 'comments'),
-            panel(
+            sectionPanel(
                 'Issues (${(data['issues'] as List).length})',
                 Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3805,6 +3834,29 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     ]),
                 section: 'issues'),
           ];
+    if (mobileContent != null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(mobileTitle!)),
+        body: SafeArea(
+          child: Column(children: [
+            if (busy) const LinearProgressIndicator(),
+            Expanded(
+              child: ListView(
+                key: PageStorageKey('order-section-$mobileSection'),
+                controller: mobileSection == 'issues' ? issueScroll : null,
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (error != null)
+                    Text(error!,
+                        style: const TextStyle(color: Color(0xFFB3261E))),
+                  mobileContent!,
+                ],
+              ),
+            ),
+          ]),
+        ),
+      );
+    }
     final sectionListCard = Card(
         child: Column(children: [
       for (var i = 0; i < sectionWidgets.length; i++) ...[
@@ -3872,6 +3924,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     child: RefreshIndicator(
                         onRefresh: refresh,
                         child: ListView(
+                            key: const PageStorageKey('order-overview'),
                             controller: issueScroll,
                             padding: EdgeInsets.all(compact ? 12 : 24),
                             children: [
