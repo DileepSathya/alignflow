@@ -25,8 +25,8 @@ class AppRoutePath {
 class AppRouteParser extends RouteInformationParser<AppRoutePath> {
   @override
   Future<AppRoutePath> parseRouteInformation(
-          RouteInformation information) async =>
-      AppRoutePath(information.uri.toString());
+          RouteInformation routeInformation) async =>
+      AppRoutePath(routeInformation.uri.toString());
 
   @override
   RouteInformation? restoreRouteInformation(AppRoutePath configuration) =>
@@ -40,6 +40,7 @@ class AppRouter extends RouterDelegate<AppRoutePath>
   }
 
   final Api api;
+  @override
   final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
   Map<String, dynamic>? user;
   bool loading = true;

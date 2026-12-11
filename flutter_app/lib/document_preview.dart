@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:pdfx/pdfx.dart';
@@ -19,7 +20,13 @@ class DocumentPreview extends StatefulWidget {
 
 class _DocumentPreviewState extends State<DocumentPreview> {
   Uint8List? bytes;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   VideoPlayerController? video;
   PdfControllerPinch? pdf;
   PreviewVideoSource? source;
@@ -41,9 +48,10 @@ class _DocumentPreviewState extends State<DocumentPreview> {
         video = controller;
         await controller.initialize();
         controller.addListener(() {
-          if (mounted && controller.value.hasError && error == null)
+          if (mounted && controller.value.hasError && error == null) {
             setState(() => error =
                 'Video playback unavailable. Download to use a compatible player.');
+          }
         });
         if (!mounted) return;
       }
@@ -52,9 +60,10 @@ class _DocumentPreviewState extends State<DocumentPreview> {
       }
       if (mounted) setState(() => bytes = data);
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => error =
             'Preview unavailable. Download the file to open it in a compatible viewer.');
+      }
     }
   }
 
@@ -73,7 +82,7 @@ class _DocumentPreviewState extends State<DocumentPreview> {
     final ext = widget.name.split('.').last.toLowerCase();
     Widget body;
     if (error != null) {
-      body = Center(child: Text(error!));
+      body = Center(child: const SizedBox.shrink());
     } else if (bytes == null) {
       body = const Center(child: CircularProgressIndicator());
     } else if (video != null) {
@@ -98,9 +107,10 @@ class _DocumentPreviewState extends State<DocumentPreview> {
       body = PdfViewPinch(
           controller: pdf!,
           onDocumentError: (_) {
-            if (mounted)
+            if (mounted) {
               setState(() =>
                   error = 'Unable to preview PDF. Download to open this file.');
+            }
           });
     } else if (['png', 'jpg', 'jpeg'].contains(ext)) {
       body = InteractiveViewer(

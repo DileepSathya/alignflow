@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
 import 'orders_page.dart';
@@ -20,7 +21,13 @@ class ClinicDashboard extends StatefulWidget {
 
 class _ClinicDashboardState extends State<ClinicDashboard> {
   Map<String, dynamic>? data;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -94,7 +101,7 @@ class _ClinicDashboardState extends State<ClinicDashboard> {
           child: error == null
               ? const CircularProgressIndicator()
               : Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(error!),
+                  const SizedBox.shrink(),
                   TextButton(onPressed: refresh, child: const Text('Retry'))
                 ]));
     }
@@ -146,8 +153,7 @@ class _ClinicDashboardState extends State<ClinicDashboard> {
             tooltip: 'Refresh dashboard',
             icon: const Icon(Icons.refresh)),
       ]),
-      if (error != null)
-        Text(error!, style: const TextStyle(color: Colors.red)),
+      if (error != null) const SizedBox.shrink(),
       const SizedBox(height: 16),
       Wrap(spacing: 12, runSpacing: 12, children: [
         for (final item in [

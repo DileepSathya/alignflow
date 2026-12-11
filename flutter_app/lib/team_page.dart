@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'branding.dart';
 import 'role_shell.dart';
 import 'package:flutter/material.dart';
@@ -36,7 +37,13 @@ class TeamPage extends StatefulWidget {
 class _TeamPageState extends State<TeamPage> {
   List<Map<String, dynamic>> orders = [];
   bool loading = true;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   String filter = '';
   String query = '';
   int page = 1;
@@ -104,8 +111,7 @@ class _TeamPageState extends State<TeamPage> {
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 6),
-              child: BrandLogo()),
+              padding: EdgeInsets.symmetric(horizontal: 6), child: BrandLogo()),
           const SizedBox(height: 24),
           Container(
               padding: const EdgeInsets.all(10),
@@ -235,9 +241,7 @@ class _TeamPageState extends State<TeamPage> {
                                 })),
                       ]),
                       const SizedBox(height: 20),
-                      if (error != null)
-                        Text(error!,
-                            style: const TextStyle(color: DemoStyle.danger)),
+                      if (error != null) const SizedBox.shrink(),
                       Expanded(
                           child: DemoPanel(
                               child: loading

@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
 
@@ -22,7 +23,12 @@ class _AdminPageState extends State<AdminPage> {
   List<Map<String, dynamic>> users = [];
   List<Map<String, dynamic>> teams = [];
   bool loading = true;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
 
   @override
   void initState() {
@@ -59,7 +65,8 @@ class _AdminPageState extends State<AdminPage> {
   Future<void> edit(Map<String, dynamic> user) async {
     final updated = await showDialog<bool>(
         context: context,
-        builder: (context) => CreateUserDialog(api: widget.api, user: user, teams: teams));
+        builder: (context) =>
+            CreateUserDialog(api: widget.api, user: user, teams: teams));
     if (updated == true) refresh();
   }
 
@@ -134,8 +141,7 @@ class _AdminPageState extends State<AdminPage> {
                         if (error != null)
                           Padding(
                               padding: const EdgeInsets.only(bottom: 12),
-                              child: Text(error!,
-                                  style: const TextStyle(color: Colors.red))),
+                              child: const SizedBox.shrink()),
                         Expanded(
                             child: Card(
                                 child: loading
@@ -198,7 +204,8 @@ class CreateUserDialog extends StatefulWidget {
   final Api api;
   final Map<String, dynamic>? user;
   final List<Map<String, dynamic>> teams;
-  const CreateUserDialog({super.key, required this.api, required this.teams, this.user});
+  const CreateUserDialog(
+      {super.key, required this.api, required this.teams, this.user});
   @override
   State<CreateUserDialog> createState() => _CreateUserDialogState();
 }
@@ -208,7 +215,13 @@ class _CreateUserDialogState extends State<CreateUserDialog> {
   final username = TextEditingController();
   final password = TextEditingController();
   String? role;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   bool saving = false;
 
   bool get editing => widget.user != null;
@@ -286,14 +299,14 @@ class _CreateUserDialogState extends State<CreateUserDialog> {
                   decoration: const InputDecoration(labelText: 'Team role'),
                   items: widget.teams
                       .map((entry) => DropdownMenuItem(
-                          value: entry['id'] as String, child: Text(entry['labels'] as String)))
+                          value: entry['id'] as String,
+                          child: Text(entry['labels'] as String)))
                       .toList(),
                   onChanged: (value) => setState(() => role = value)),
               if (error != null)
                 Padding(
                     padding: const EdgeInsets.only(top: 12),
-                    child: Text(error!,
-                        style: const TextStyle(color: Colors.red))),
+                    child: const SizedBox.shrink()),
             ]))),
         actions: [
           TextButton(

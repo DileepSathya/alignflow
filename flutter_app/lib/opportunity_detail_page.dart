@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -27,7 +28,35 @@ class OpportunityDetails extends StatefulWidget {
 class _OpportunityDetailsState extends State<OpportunityDetails> {
   Map<String, dynamic>? detail;
   List<Map<String, dynamic>> notes = [];
-  String? next, detailError, noteError, photoError, linkError;
+  String? next;
+  String? _detailError;
+  String? get detailError => _detailError;
+  set detailError(String? value) {
+    _detailError = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
+  String? _noteError;
+  String? get noteError => _noteError;
+  set noteError(String? value) {
+    _noteError = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
+  String? _photoError;
+  String? get photoError => _photoError;
+  set photoError(String? value) {
+    _photoError = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
+  String? _linkError;
+  String? get linkError => _linkError;
+  set linkError(String? value) {
+    _linkError = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   bool loadingNotes = true,
       loadingDetail = true,
       picking = false,
@@ -104,13 +133,15 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
       pendingPhotos.addAll(selected);
       await uploadPhoto();
     } on PlatformException catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => photoError =
             e.message ?? 'Could not open the photo picker. Please try again.');
+      }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() =>
             photoError = 'Could not open the photo picker. Please try again.');
+      }
     } finally {
       if (mounted) setState(() => picking = false);
     }
@@ -140,8 +171,9 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
         pendingPhotos.clear();
       });
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => photoError = "Couldn't upload the photo. Try again.");
+      }
     } finally {
       if (mounted) setState(() => uploading = false);
     }
@@ -163,9 +195,10 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
       });
       return true;
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(
             () => photoError = 'Could not remove the photo. Please try again.');
+      }
       return false;
     } finally {
       if (mounted) setState(() => removing = false);
@@ -200,13 +233,15 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
 
   Future<void> openLink(String scheme, String value) async {
     try {
-      if (!await launchUrl(Uri(scheme: scheme, path: value)))
+      if (!await launchUrl(Uri(scheme: scheme, path: value))) {
         throw Exception('Unavailable');
+      }
       if (mounted) setState(() => linkError = null);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => linkError =
             'Could not open the ${scheme == 'tel' ? 'phone' : 'email'} app.');
+      }
     }
   }
 
@@ -385,7 +420,8 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
                                                   padding:
                                                       const EdgeInsets.only(
                                                           top: 12),
-                                                  child: Text(linkError!)),
+                                                  child:
+                                                      const SizedBox.shrink()),
                                           ]);
                                     })),
                                 SizedBox(height: phone ? 16 : 24),
@@ -458,7 +494,6 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
           spacing: 12,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text(message),
             TextButton(onPressed: retry, child: const Text('Try again'))
           ]));
   Widget _skeleton() => Semantics(
@@ -541,7 +576,7 @@ class _OpportunityDetailsState extends State<OpportunityDetails> {
                   fontSize: 13, color: OpportunityTheme.secondary)),
           if (photoError != null) ...[
             const SizedBox(height: 8),
-            Text(photoError!, semanticsLabel: photoError),
+            const SizedBox.shrink(),
             Wrap(children: [
               TextButton(
                   onPressed: pendingPhotos.isNotEmpty ? uploadPhoto : addPhoto,
@@ -575,7 +610,13 @@ class _PhotoViewer extends StatefulWidget {
 
 class _PhotoViewerState extends State<_PhotoViewer> {
   bool removing = false;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
       canPop: !removing,
@@ -603,7 +644,7 @@ class _PhotoViewerState extends State<_PhotoViewer> {
                                     api: widget.api,
                                     id: widget.opportunityId,
                                     photoId: widget.photoId)))),
-                    if (error != null) Text(error!),
+                    if (error != null) const SizedBox.shrink(),
                     TextButton.icon(
                         onPressed: removing
                             ? null
@@ -658,7 +699,13 @@ class _AddNoteForm extends StatefulWidget {
 class _AddNoteFormState extends State<_AddNoteForm> {
   final controller = TextEditingController();
   final form = GlobalKey<FormState>();
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   bool saving = false;
   @override
   void dispose() {
@@ -690,7 +737,7 @@ class _AddNoteFormState extends State<_AddNoteForm> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           NoteField(
               controller: controller, requiredNote: true, enabled: !saving),
-          if (error != null) Text(error!),
+          if (error != null) const SizedBox.shrink(),
         ]));
     final actions = [
       TextButton(

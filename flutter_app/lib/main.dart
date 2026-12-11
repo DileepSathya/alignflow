@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'branding.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
@@ -24,6 +25,7 @@ class _AlignFlowAppState extends State<AlignFlowApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp.router(
+        builder: (context, child) => ErrorNotificationOverlay(child: child!),
         title: brandName,
         debugShowCheckedModeBanner: false,
         theme: DemoStyle.theme(),
@@ -46,7 +48,12 @@ class _LoginPageState extends State<LoginPage> {
   final password = TextEditingController();
   bool busy = false;
   bool showServer = false;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
 
   @override
   void dispose() {
@@ -130,8 +137,7 @@ class _LoginPageState extends State<LoginPage> {
                       if (error != null)
                         Padding(
                             padding: const EdgeInsets.only(top: 12),
-                            child: Text(error!,
-                                style: const TextStyle(color: Colors.red))),
+                            child: const SizedBox.shrink()),
                       const SizedBox(height: 18),
                       FilledButton(
                           onPressed: busy ? null : submit,
@@ -147,12 +153,13 @@ class _LoginPageState extends State<LoginPage> {
                                 },
                           child: const Text('Register your clinic')),
                       const SizedBox(height: 14),
-                      if (!sameOriginApi) TextButton(
-                          onPressed: () =>
-                              setState(() => showServer = !showServer),
-                          child: Text(showServer
-                              ? 'Hide server settings'
-                              : 'Server settings')),
+                      if (!sameOriginApi)
+                        TextButton(
+                            onPressed: () =>
+                                setState(() => showServer = !showServer),
+                            child: Text(showServer
+                                ? 'Hide server settings'
+                                : 'Server settings')),
                     ]),
               )),
         ))),

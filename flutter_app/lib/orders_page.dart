@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'dropped_document.dart';
 import 'document_preview.dart';
 import 'document_section_widgets.dart';
@@ -108,7 +109,13 @@ class _OrdersPageState extends State<OrdersPage> {
   DateTime? fromDate, toDate;
   int? clinicFilter, doctorFilter;
   bool oldestFirst = false;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   bool loading = true;
   int page = 1, total = 0;
 
@@ -208,8 +215,9 @@ class _OrdersPageState extends State<OrdersPage> {
                                   initialDate: selectedFrom ?? DateTime.now(),
                                   firstDate: DateTime(2000),
                                   lastDate: DateTime(2100));
-                              if (date != null)
+                              if (date != null) {
                                 update(() => selectedFrom = date);
+                              }
                             }),
                         ListTile(
                             title: Text(selectedTo == null
@@ -401,8 +409,7 @@ class _OrdersPageState extends State<OrdersPage> {
         ]),
         const SizedBox(height: 12),
       ],
-      if (error != null)
-        Text(error!, style: const TextStyle(color: Colors.red)),
+      if (error != null) const SizedBox.shrink(),
       Expanded(
           child: loading
               ? const Center(child: CircularProgressIndicator())
@@ -558,7 +565,8 @@ class _OrdersPageState extends State<OrdersPage> {
                                         ])
                                   : ListView.separated(
                                       shrinkWrap: true,
-                                      physics: const NeverScrollableScrollPhysics(),
+                                      physics:
+                                          const NeverScrollableScrollPhysics(),
                                       itemCount: orders.length,
                                       separatorBuilder: (_, __) =>
                                           const Divider(
@@ -678,7 +686,13 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
       ? widget.clinics.first['clinicians'][0]['clinician_id'] as int
       : null;
   bool saving = false;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   late final requestId =
       '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x7fffffff)}-${Random.secure().nextInt(0x7fffffff)}';
   final Map<String, List<PlatformFile>> files = {
@@ -765,17 +779,19 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
           for (final file in entry.value) (category: entry.key, file: file)
       ];
       while (uploadedCount < uploads.length) {
-        if (mounted)
+        if (mounted) {
           setState(() => activeCategory = uploads[uploadedCount].category);
+        }
         await widget.api.uploadOrderFile(
             createdOrderId!, uploads[uploadedCount].file,
             category: uploads[uploadedCount].category);
-        if (mounted)
+        if (mounted) {
           setState(() {
             completedFiles.update(uploads[uploadedCount].category, (n) => n + 1,
                 ifAbsent: () => 1);
             uploadedCount++;
           });
+        }
       }
       activeCategory = null;
       if (sendForReview) {
@@ -789,10 +805,11 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
     } catch (e) {
       failedCategory = activeCategory;
       activeCategory = null;
-      if (mounted)
+      if (mounted) {
         setState(() => error = createdOrderId == null
             ? e.toString()
             : 'Order $createdOrderId was created. Retry to finish uploading files. $e');
+      }
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -835,9 +852,10 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
     if (bad < 6) setState(() => step = 0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final c = fieldKeys[bad].currentContext;
-      if (c != null)
+      if (c != null) {
         Scrollable.ensureVisible(c,
             duration: const Duration(milliseconds: 200));
+      }
     });
     return false;
   }
@@ -903,9 +921,11 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                       title: Text(f.name),
                       subtitle: FutureBuilder<int?>(
                           future: f.length(),
-                          builder: (_, snap) => Text(snap.hasError
-                              ? 'Size unavailable'
-                              : snap.data == null
+                          builder: (_, snap) => snap.hasError
+                              ? ErrorNotificationFailure(
+                                  error: snap.error!,
+                                  child: const Text('Size unavailable'))
+                              : Text(snap.data == null
                                   ? 'Reading size…'
                                   : '${(snap.data! / 1024).toStringAsFixed(1)} KB')),
                       trailing: IconButton(
@@ -1101,7 +1121,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
         Text('$uploadedCount files uploaded')
       ],
       if (error != null) ...[
-        Text(error!, style: const TextStyle(color: Color(0xffb3261e))),
+        const SizedBox.shrink(),
         TextButton(
             onPressed: saving ? null : () => save(sendForReview: reviewIntent),
             child: const Text('Retry'))
@@ -1190,8 +1210,9 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                                   onPressed: saving
                                       ? null
                                       : () {
-                                          if (validate(patientOnly: true))
+                                          if (validate(patientOnly: true)) {
                                             setState(() => step = 1);
+                                          }
                                         },
                                   child: const Text('Next'))
                             ]
@@ -1304,13 +1325,25 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 value: recipient.key, child: Text(recipient.value)),
       ];
   int? issueBatch;
-  String? issueError;
+  String? _issueError;
+  String? get issueError => _issueError;
+  set issueError(String? value) {
+    _issueError = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   int? selectedBatch;
   int? get batchNumber => selectedBatch ?? order?['current_batch'] as int?;
   Map<String, dynamic>? order;
   int? selectedAlignerVersion;
   List<dynamic> planners = [];
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   final comment = TextEditingController();
   bool busy = false;
   bool showAllSteps = false;
@@ -1392,7 +1425,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     try {
       final result =
           await widget.api.request('GET', '/api/orders/${widget.orderId}');
-      if (mounted)
+      if (mounted) {
         setState(() {
           final firstLoad = order == null;
           order = result['order'] as Map<String, dynamic>;
@@ -1411,6 +1444,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           }
           error = null;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
@@ -1484,13 +1518,14 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         body = {...?body, 'batch_number': batchNumber};
       }
       final result = await widget.api.request(method, path, body);
-      if (mounted)
+      if (mounted) {
         setState(() {
           final previousCurrent = order?['current_batch'];
           order = result['order'] as Map<String, dynamic>;
           if (draftPlanVersion != order?['plan_version']) planDraft = null;
           if (selectedBatch == previousCurrent) selectedBatch = null;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     } finally {
@@ -1578,12 +1613,10 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           .showSnackBar(SnackBar(content: Text('Batch $number requested')));
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text("Couldn't request batch $number"),
-        action: SnackBarAction(
-            label: 'Retry',
-            onPressed: () => sendBatchRequest(number, quantity)),
-      ));
+      ErrorNotifications.show(
+          "Couldn't request batch $number. Please try again.", onRetry: () {
+        if (mounted) sendBatchRequest(number, quantity);
+      });
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -1698,9 +1731,10 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                             count! <= total
                                         ? count!
                                         : 0;
-                                    if (quantities.length > length)
+                                    if (quantities.length > length) {
                                       quantities.removeRange(
                                           length, quantities.length);
+                                    }
                                     while (quantities.length < length) {
                                       quantities.add(null);
                                     }
@@ -1770,8 +1804,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                             TextField(
                                 keyboardType: TextInputType.number,
                                 decoration: InputDecoration(
-                                    labelText:
-                                        'Number of batches (1–$total)'),
+                                    labelText: 'Number of batches (1–$total)'),
                                 onChanged: (value) => update(() {
                                       count = int.tryParse(value);
                                       final length = count != null &&
@@ -1779,9 +1812,10 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                               count! <= total
                                           ? count!
                                           : 0;
-                                      if (quantities.length > length)
+                                      if (quantities.length > length) {
                                         quantities.removeRange(
                                             length, quantities.length);
+                                      }
                                       while (quantities.length < length) {
                                         quantities.add(null);
                                       }
@@ -1917,8 +1951,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         if (!(category == 'plan'
                 ? ['pdf', 'jpg', 'jpeg', 'png', 'stl', 'mp4', 'mov', 'webm']
                 : ['pdf', 'jpg', 'jpeg', 'png', 'stl'])
-            .contains(extension))
+            .contains(extension)) {
           throw ApiException('Unsupported file: ${file.name}');
+        }
         if (!mounted) return;
         setState(() => uploadingName = file.name);
         final result = await widget.api.uploadOrderFile(widget.orderId, file,
@@ -1928,17 +1963,19 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             imageVersion:
                 {'xray', 'photograph'}.contains(category) ? version : null);
         retryFiles.removeAt(0);
-        if (mounted)
+        if (mounted) {
           setState(() => order = result['order'] as Map<String, dynamic>);
+        }
       }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     } finally {
-      if (mounted)
+      if (mounted) {
         setState(() {
           busy = false;
           uploadingName = null;
         });
+      }
     }
   }
 
@@ -2008,10 +2045,11 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         issueRecipient = null;
       });
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => issueError = savedIssueId == null
             ? e.toString()
             : 'Issue saved. Upload failed for ${issueFiles.first.name}. $e');
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -2063,9 +2101,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                 issueText.clear();
                               }
                             }))),
-          if (issueError != null)
-            Text(issueError!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          if (issueError != null) const SizedBox.shrink(),
           Align(
               alignment: Alignment.centerRight,
               child: FilledButton(
@@ -2095,7 +2131,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         !issuesVisible ||
         busy ||
         polling ||
-        pendingReceipts.isNotEmpty) return;
+        pendingReceipts.isNotEmpty) {
+      return;
+    }
     polling = true;
     final previous = order;
     try {
@@ -2118,7 +2156,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         !openConversations.contains(id) ||
         (issue['unread'] ?? 0) == 0 ||
         index < (readThrough[id] ?? 0) ||
-        !pendingReceipts.add(id)) return;
+        !pendingReceipts.add(id)) {
+      return;
+    }
     try {
       await widget.api.request(
           'POST',
@@ -2151,9 +2191,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
       setState(() => order = result['order'] as Map<String, dynamic>);
       draft.clear();
     } catch (e) {
-      if (mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) ErrorNotifications.show(e.toString());
       await refresh();
     } finally {
       if (mounted) setState(() => busy = false);
@@ -2278,7 +2316,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 if (box == null ||
                     viewport == null ||
                     !box.hasSize ||
-                    !viewport.hasSize) return;
+                    !viewport.hasSize) {
+                  return;
+                }
                 final bounds =
                     box.localToGlobal(Offset.zero, ancestor: viewport) &
                         box.size;
@@ -2459,8 +2499,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             future: request ??= widget.api.request('GET', path),
             builder: (context, snapshot) {
               if (snapshot.hasError) {
-                return const Center(
-                    child: Text('Could not load order activity.'));
+                return ErrorNotificationFailure(error: snapshot.error!);
               }
               final result = snapshot.data;
               if (result == null) {
@@ -2716,18 +2755,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             data['status'] != 'cancelled' &&
             (!versioned || canEditVersionedDocuments) &&
             (!versioned || versions.isNotEmpty && selected == latest) &&
-            (versioned
-                ? (isScan ||
-                    (category == 'plan'
-                        ? ['planning', 'admin'].contains(widget.role)
-                        : (widget.role == 'admin' ||
-                                data['can_prepare_documents'] == true) &&
-                            ['scanner_review', 'scanner_missing']
-                                .contains(data['status'])))
-                : (widget.role == 'admin' ||
-                        data['can_prepare_documents'] == true) &&
-                    ['scanner_review', 'scanner_missing']
-                        .contains(data['status'])))
+            (isScan ||
+                (category == 'plan'
+                    ? ['planning', 'admin'].contains(widget.role)
+                    : (widget.role == 'admin' ||
+                            data['can_prepare_documents'] == true) &&
+                        ['scanner_review', 'scanner_missing']
+                            .contains(data['status']))))
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -2756,8 +2790,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         children: [
           Text(heading),
           const Divider(),
-          if (error != null)
-            Text(error!, style: const TextStyle(color: Colors.red)),
+          if (error != null) const SizedBox.shrink(),
           content,
         ],
       );
@@ -2817,38 +2850,6 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                   (document['${category}_version'] ?? 1) == selected));
     }).toList();
     final heading = '$title (${documents.length})';
-    if (!mobilePage && !versioned && MediaQuery.sizeOf(context).width < 600) {
-      return ListTile(
-        minTileHeight: 52,
-        leading: const Icon(Icons.description_outlined,
-            size: 20, color: Color(0xFF1B3A6B)),
-        title: Text(heading,
-            style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF1B3A6B))),
-        trailing: const Icon(Icons.chevron_right, size: 18),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (routeContext) => StatefulBuilder(
-            builder: (routeContext, setPageState) => Scaffold(
-              appBar: AppBar(title: Text(title)),
-              body: SafeArea(
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    if (order != null)
-                      documentPanel(order!, category, mobilePage: true,
-                          rebuildMobilePage: () {
-                        if (routeContext.mounted) setPageState(() {});
-                      }),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        )),
-      );
-    }
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2868,11 +2869,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         try {
                           await flushPlanCounts(submitting: true);
                         } catch (e) {
-                          if (mounted)
+                          if (mounted) {
                             setState(() {
                               error = e.toString();
                               busy = false;
                             });
+                          }
                           return;
                         }
                         if (!mounted) return;
@@ -3018,18 +3020,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             data['status'] != 'cancelled' &&
             (!versioned || canEditVersionedDocuments) &&
             (!versioned || versions.isNotEmpty && selected == latest) &&
-            (versioned
-                ? (isScan ||
-                    (category == 'plan'
-                        ? ['planning', 'admin'].contains(widget.role)
-                        : (widget.role == 'admin' ||
-                                data['can_prepare_documents'] == true) &&
-                            ['scanner_review', 'scanner_missing']
-                                .contains(data['status'])))
-                : (widget.role == 'admin' ||
-                        data['can_prepare_documents'] == true) &&
-                    ['scanner_review', 'scanner_missing']
-                        .contains(data['status'])))
+            (isScan ||
+                (category == 'plan'
+                    ? ['planning', 'admin'].contains(widget.role)
+                    : (widget.role == 'admin' ||
+                            data['can_prepare_documents'] == true) &&
+                        ['scanner_review', 'scanner_missing']
+                            .contains(data['status']))))
           UploadDropArea(
             onDrop: busy
                 ? null
@@ -3089,8 +3086,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         children: [
           Text(heading),
           const Divider(),
-          if (error != null)
-            Text(error!, style: const TextStyle(color: Colors.red)),
+          if (error != null) const SizedBox.shrink(),
           content,
         ],
       );
@@ -3101,8 +3097,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         latestVersion: latest,
         collapsed: collapsedSections.contains(section),
         onToggle: () => setState(() {
-              if (!collapsedSections.add(section))
+              if (!collapsedSections.add(section)) {
                 collapsedSections.remove(section);
+              }
             }),
         child: content);
   }
@@ -3210,13 +3207,17 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           'submitted',
           'planning_in_progress',
           'issue_raised'
-        }.contains(data['status'])) return null;
+        }.contains(data['status'])) {
+      return null;
+    }
     if (data['status'] == 'issue_raised' &&
         ['scan', 'plan'].contains(document['category']) &&
         !(const {'planning', 'admin'}.contains(widget.role) &&
             (data['issues'] as List? ?? []).any((issue) =>
                 issue['raised_to'] == 'planning' &&
-                issue['resolved_at'] == null))) return null;
+                issue['resolved_at'] == null))) {
+      return null;
+    }
     return IconButton(
       tooltip: 'Delete',
       icon: Icon(Icons.delete_outline,
@@ -3958,9 +3959,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                               const Text(
                                                   'Viewing an older version ·read only'),
                                             if (error != null)
-                                              Text(error!,
-                                                  style: const TextStyle(
-                                                      color: DemoStyle.danger)),
+                                              const SizedBox.shrink(),
                                           ]))),
                               Card(
                                   child: Padding(

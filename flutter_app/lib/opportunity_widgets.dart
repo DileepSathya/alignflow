@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -103,10 +104,14 @@ class _OpportunityImageState extends State<OpportunityImage> {
   Widget build(BuildContext context) => FutureBuilder(
         future: photo,
         builder: (context, snapshot) {
-          if (snapshot.hasError)
-            return const Center(child: Icon(Icons.broken_image_outlined));
-          if (!snapshot.hasData)
+          if (snapshot.hasError) {
+            return ErrorNotificationFailure(
+                error: snapshot.error!,
+                child: const Center(child: Icon(Icons.broken_image_outlined)));
+          }
+          if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
+          }
           return Image.memory(snapshot.data!, fit: widget.fit);
         },
       );

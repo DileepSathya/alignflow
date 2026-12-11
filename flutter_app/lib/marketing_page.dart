@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'opportunity_theme.dart';
 import 'branding.dart';
 import 'opportunity_page.dart';
@@ -31,7 +32,13 @@ class _MarketingPageState extends State<MarketingPage> {
   List<Map<String, dynamic>> clinics = [];
   final Set<int> expandedClinicIds = {};
   bool loading = true;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   int? opportunityCount;
   late String section = widget.initialSection;
   int? orderCount;
@@ -55,11 +62,12 @@ class _MarketingPageState extends State<MarketingPage> {
   Future<void> refresh() async {
     try {
       final result = await widget.api.request('GET', '/api/clinics');
-      if (mounted)
+      if (mounted) {
         setState(() {
           clinics = (result['clinics'] as List).cast<Map<String, dynamic>>();
           error = null;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     } finally {
@@ -86,9 +94,10 @@ class _MarketingPageState extends State<MarketingPage> {
             : ClinicDialog(api: widget.api, clinic: clinic));
     if (saved == true) {
       await refresh();
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Clinic saved')));
+      }
     }
   }
 
@@ -447,8 +456,7 @@ class _MarketingPageState extends State<MarketingPage> {
                         if (error != null)
                           Padding(
                               padding: const EdgeInsets.only(bottom: 10),
-                              child: Text(error!,
-                                  style: const TextStyle(color: Colors.red))),
+                              child: const SizedBox.shrink()),
                         Expanded(
                             child: loading
                                 ? const Center(
@@ -754,7 +762,12 @@ class _ClinicDialogState extends State<ClinicDialog> {
   final adminUsername = TextEditingController();
   final adminPassword = TextEditingController();
   bool saving = false;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
 
   @override
   void dispose() {
@@ -972,8 +985,7 @@ class _ClinicDialogState extends State<ClinicDialog> {
                   if (error != null)
                     Padding(
                         padding: const EdgeInsets.only(top: 12),
-                        child: Text(error!,
-                            style: const TextStyle(color: Colors.red))),
+                        child: const SizedBox.shrink()),
                 ]))),
         actions: [
           TextButton(

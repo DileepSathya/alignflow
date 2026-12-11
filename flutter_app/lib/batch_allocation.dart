@@ -26,7 +26,8 @@ List<Map<String, int>> batchOffsets(List batches) {
 String? alignerRange(String key, int? count, Map<String, int> allocated) {
   final prefix = const {'upper_aligners': 'U', 'lower_aligners': 'L'}[key];
   final start = allocated[key];
-  if (prefix == null || count == null || count <= 0 || start == null)
+  if (prefix == null || count == null || count <= 0 || start == null) {
     return null;
+  }
   return '$prefix${start + 1}–$prefix${start + count}';
 }

@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'branding.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
@@ -28,7 +29,13 @@ class ClinicWorkspace extends StatefulWidget {
 class _ClinicWorkspaceState extends State<ClinicWorkspace> {
   Map<String, dynamic>? clinic;
   int? doctorCount;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   late String section = widget.initialSection;
   @override
   void initState() {
@@ -43,11 +50,12 @@ class _ClinicWorkspaceState extends State<ClinicWorkspace> {
       final loadedClinic = data['clinic'] as Map<String, dynamic>;
       final count = (loadedClinic['clinicians'] as List?)?.length ?? 0;
       SidebarCounts.set(widget.api, 'clinic_doctors', count);
-      if (mounted)
+      if (mounted) {
         setState(() {
           clinic = loadedClinic;
           doctorCount = count;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
@@ -182,7 +190,7 @@ class _ClinicWorkspaceState extends State<ClinicWorkspace> {
                 ? Center(
                     child: error == null
                         ? const CircularProgressIndicator()
-                        : Text(error!))
+                        : const SizedBox.shrink())
                 : section == 'Dashboard'
                     ? ClinicDashboard(
                         api: widget.api,
@@ -208,8 +216,7 @@ class _ClinicWorkspaceState extends State<ClinicWorkspace> {
                                   FilledButton.icon(
                                     onPressed: add,
                                     icon: const Icon(Icons.add),
-                                    label:
-                                        Text(compact ? 'Add' : 'Add doctor'),
+                                    label: Text(compact ? 'Add' : 'Add doctor'),
                                   ),
                                 ]),
                                 const SizedBox(height: 18),
@@ -217,9 +224,7 @@ class _ClinicWorkspaceState extends State<ClinicWorkspace> {
                                   Padding(
                                       padding:
                                           const EdgeInsets.only(bottom: 12),
-                                      child: Text(error!,
-                                          style: const TextStyle(
-                                              color: Colors.red))),
+                                      child: const SizedBox.shrink()),
                                 Expanded(
                                     child: people.isEmpty
                                         ? const Center(
@@ -281,7 +286,12 @@ class _ClinicianDialogState extends State<_ClinicianDialog> {
     ...?widget.person,
   };
   bool saving = false;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
 
   Future<void> save() async {
     if (saving) return;
@@ -299,11 +309,12 @@ class _ClinicianDialogState extends State<_ClinicianDialog> {
       await widget.api.request('POST', '/api/my-clinic/clinicians', values);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           saving = false;
           error = e.toString();
         });
+      }
     }
   }
 
@@ -330,8 +341,7 @@ class _ClinicianDialogState extends State<_ClinicianDialog> {
                 obscureText: field.key == 'password',
                 decoration: InputDecoration(labelText: field.value),
                 onChanged: (value) => values[field.key] = value),
-          if (error != null)
-            Text(error!, style: const TextStyle(color: Colors.red)),
+          if (error != null) const SizedBox.shrink(),
         ]),
         actions: [
           TextButton(

@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -97,7 +98,15 @@ class _BatchFormState extends State<_BatchForm> {
     });
   }
 
-  String? error;
+  String? _error;
+
+  String? get error => _error;
+
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   Map<String, int> get counts => {
         for (final e in controllers.entries)
           e.key: int.tryParse(e.value.text) ?? 0
@@ -107,8 +116,9 @@ class _BatchFormState extends State<_BatchForm> {
     if (busy ||
         values.values.every((v) => v == 0) ||
         values.entries
-            .any((e) => e.value > (widget.available[e.key] as int? ?? 0)))
+            .any((e) => e.value > (widget.available[e.key] as int? ?? 0))) {
       return;
+    }
     setState(() {
       busy = true;
       error = null;
@@ -117,11 +127,12 @@ class _BatchFormState extends State<_BatchForm> {
       await widget.onSubmit?.call(values);
       if (mounted) finish(values);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           busy = false;
           error = 'Could not save this batch. Please try again.';
         });
+      }
     }
   }
 
@@ -145,12 +156,11 @@ class _BatchFormState extends State<_BatchForm> {
     final invalid = values.entries
         .where((e) => e.value > (widget.available[e.key] as int? ?? 0))
         .length;
-    final status = error ??
-        (invalid > 0
-            ? 'Fix $invalid ${invalid == 1 ? 'quantity' : 'quantities'} to continue'
-            : total == 0
-                ? 'Enter at least one quantity'
-                : '$total ${total == 1 ? 'piece' : 'pieces'} in this batch');
+    final status = (invalid > 0
+        ? 'Fix $invalid ${invalid == 1 ? 'quantity' : 'quantities'} to continue'
+        : total == 0
+            ? 'Enter at least one quantity'
+            : '$total ${total == 1 ? 'piece' : 'pieces'} in this batch');
     final statusView = Semantics(
         liveRegion: true,
         child: Text(status,
@@ -277,9 +287,10 @@ class _BatchFormState extends State<_BatchForm> {
                                       onNext: () {
                                         final keys = controllers.keys.toList();
                                         final index = keys.indexOf(key);
-                                        if (index + 1 < keys.length)
+                                        if (index + 1 < keys.length) {
                                           fields[keys[index + 1]]!
                                               .requestFocus();
+                                        }
                                       },
                                       label: labels[key]!,
                                       count: values[key]!,

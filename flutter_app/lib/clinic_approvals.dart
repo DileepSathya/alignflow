@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
 import 'add_clinic_dialog.dart';
@@ -12,7 +13,13 @@ class ClinicApprovals extends StatefulWidget {
 
 class _ClinicApprovalsState extends State<ClinicApprovals> {
   List clinics = [];
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -22,7 +29,7 @@ class _ClinicApprovalsState extends State<ClinicApprovals> {
   Future<void> refresh() async {
     try {
       final result = await widget.api.request('GET', '/api/clinics');
-      if (mounted)
+      if (mounted) {
         setState(() {
           clinics = (result['clinics'] as List)
             ..sort((a, b) {
@@ -32,6 +39,7 @@ class _ClinicApprovalsState extends State<ClinicApprovals> {
             });
           error = null;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
@@ -133,14 +141,15 @@ class _ClinicApprovalsState extends State<ClinicApprovals> {
                           builder: (_) => AddClinicDialog(api: widget.api));
                       if (saved == true && mounted) {
                         await refresh();
-                        if (mounted)
+                        if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(content: Text('Clinic added')));
+                        }
                       }
                     },
                     icon: const Icon(Icons.add),
                     label: const Text('Add clinic')))),
-        if (error != null) ListTile(title: Text(error!)),
+        if (error != null) ListTile(title: const SizedBox.shrink()),
         for (final item in clinics)
           Card(
               child: ListTile(

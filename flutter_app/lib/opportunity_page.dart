@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -34,7 +35,13 @@ class _OpportunityPageState extends State<OpportunityPage> {
   bool loading = true;
   Map<String, dynamic> summary = {};
   List<Map<String, dynamic>> rows = [];
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   int? hoveredRow;
   @override
   void initState() {

@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
 
@@ -19,7 +20,13 @@ class ScannerChecklist extends StatefulWidget {
 
 class _ScannerChecklistState extends State<ScannerChecklist> {
   bool busy = false;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   List get documents => (widget.order['documents'] as List? ?? [])
       .where((d) =>
           d['category'] == 'scan' &&
@@ -122,8 +129,7 @@ class _ScannerChecklistState extends State<ScannerChecklist> {
                             'Requested by ${request['by']}: ${request['note']}\n${(request['items'] as List).join(', ')}')),
                   if (approved != null)
                     Text('Approved by ${approved['by']} at ${approved['at']}'),
-                  if (error != null)
-                    Text(error!, style: const TextStyle(color: Colors.red)),
+                  if (error != null) const SizedBox.shrink(),
                   if (busy) const LinearProgressIndicator(),
                   for (final document in documents)
                     if (reviewing)
@@ -169,7 +175,8 @@ class _ScannerChecklistState extends State<ScannerChecklist> {
                     Wrap(spacing: 12, children: [
                       if (widget.order['assigned_planner'] != null)
                         FilledButton(
-                            onPressed: busy || flagged.isNotEmpty || documents.isEmpty
+                            onPressed:
+                                busy || flagged.isNotEmpty || documents.isEmpty
                                     ? null
                                     : () => run(() async {
                                           await widget.api.request('POST',

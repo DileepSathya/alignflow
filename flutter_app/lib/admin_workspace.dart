@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'opportunity_page.dart';
 import 'branding.dart';
 import 'role_shell.dart';
@@ -40,6 +41,7 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
     userCount = SidebarCounts.get(widget.api, 'admin_users');
     refreshCounts();
   }
+
   final sections = const [
     'All orders',
     'Planning',
@@ -64,7 +66,8 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
   Future<void> refreshCounts() async {
     try {
       final data = await widget.api.request('GET', '/api/admin/overview');
-      SidebarCounts.set(widget.api, 'admin_orders', data['total_orders'] as int);
+      SidebarCounts.set(
+          widget.api, 'admin_orders', data['total_orders'] as int);
       SidebarCounts.set(widget.api, 'admin_users', data['users'] as int);
       if (mounted) {
         setState(() {
@@ -190,7 +193,9 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
               onLogout: widget.onLogout,
               embedded: true,
               onUsersChanged: refreshCounts),
-          'Opportunity' => Padding(padding: const EdgeInsets.all(16), child: OpportunityPage(api: widget.api)),
+          'Opportunity' => Padding(
+              padding: const EdgeInsets.all(16),
+              child: OpportunityPage(api: widget.api)),
           'Performance' => AdminPerformanceView(
               api: widget.api, userId: widget.user['id'] as int),
           'Planning' => AdminPlanningView(api: widget.api, user: widget.user),
@@ -234,8 +239,10 @@ class _AdminWorkspaceState extends State<AdminWorkspace> {
               userId: widget.user['id'] as int,
               onOverviewChanged: (data) {
                 if (mounted) {
-                  SidebarCounts.set(widget.api, 'admin_orders', data['total_orders'] as int);
-                  SidebarCounts.set(widget.api, 'admin_users', data['users'] as int);
+                  SidebarCounts.set(
+                      widget.api, 'admin_orders', data['total_orders'] as int);
+                  SidebarCounts.set(
+                      widget.api, 'admin_users', data['users'] as int);
                   setState(() {
                     orderCount = data['total_orders'] as int;
                     userCount = data['users'] as int;
@@ -259,7 +266,13 @@ class _AdminPlanningViewState extends State<AdminPlanningView> {
   String filter = 'document_review';
   List<dynamic> orders = [];
   List<dynamic> planners = [];
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   bool loading = true;
 
   @override
@@ -278,7 +291,7 @@ class _AdminPlanningViewState extends State<AdminPlanningView> {
         widget.api.request('GET', '/api/orders?status_group=$filter&limit=100'),
         widget.api.request('GET', '/api/users'),
       ]);
-      if (mounted)
+      if (mounted) {
         setState(() {
           orders = results[0]['orders'] as List<dynamic>? ?? [];
           planners = (results[1]['users'] as List<dynamic>? ?? [])
@@ -286,12 +299,14 @@ class _AdminPlanningViewState extends State<AdminPlanningView> {
               .toList();
           loading = false;
         });
+      }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           error = e.toString();
           loading = false;
         });
+      }
     }
   }
 
@@ -301,9 +316,7 @@ class _AdminPlanningViewState extends State<AdminPlanningView> {
           'POST', '/api/admin/orders/$orderId/assign', {'user_id': userId});
       await refresh();
     } catch (e) {
-      if (mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+      if (mounted) ErrorNotifications.show('$e');
       await refresh();
     }
   }
@@ -332,7 +345,7 @@ class _AdminPlanningViewState extends State<AdminPlanningView> {
             child: loading
                 ? const Center(child: CircularProgressIndicator())
                 : error != null
-                    ? Center(child: Text(error!))
+                    ? Center(child: const SizedBox.shrink())
                     : RefreshIndicator(
                         onRefresh: refresh,
                         child: ListView.builder(
@@ -400,14 +413,26 @@ class _AdminOrdersViewState extends State<AdminOrdersView> {
   List<Map<String, dynamic>> orders = [];
   Map<String, dynamic> overview = {};
   bool loading = true;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   final search = TextEditingController();
   String status = '';
   String bucket = '';
   late int? clinicId = widget.initialClinicId;
   int requestId = 0;
   List<Map<String, dynamic>> clinics = [];
-  String? clinicError;
+  String? _clinicError;
+  String? get clinicError => _clinicError;
+  set clinicError(String? value) {
+    _clinicError = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   bool get isOverview =>
       widget.marketerId == null && widget.initialClinicId == null;
   static const metrics = {
@@ -426,11 +451,12 @@ class _AdminOrdersViewState extends State<AdminOrdersView> {
   Future<void> loadClinics() async {
     try {
       final result = await widget.api.request('GET', '/api/clinics');
-      if (mounted)
+      if (mounted) {
         setState(() {
           clinics = (result['clinics'] as List).cast<Map<String, dynamic>>();
           clinicError = null;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => clinicError = e.toString());
     }
@@ -514,8 +540,7 @@ class _AdminOrdersViewState extends State<AdminOrdersView> {
       if (!mounted) return;
       final clinics = (data['clinics'] as List).cast<Map<String, dynamic>>();
       if (clinics.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('A clinic is required to create an order.')));
+        ErrorNotifications.show('A clinic is required to create an order.');
         return;
       }
       final created = await showDialog<bool>(
@@ -528,8 +553,7 @@ class _AdminOrdersViewState extends State<AdminOrdersView> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.toString())));
+        ErrorNotifications.show(e.toString());
       }
     } finally {
       if (mounted) setState(() => openingOrderForm = false);
@@ -690,7 +714,9 @@ class _AdminOrdersViewState extends State<AdminOrdersView> {
                             DropdownMenuItem(
                                 value: 'plan_completed',
                                 child: Text('Doctor review pending')),
-                            DropdownMenuItem(value: 'issue_raised', child: Text('Issue Raised')),
+                            DropdownMenuItem(
+                                value: 'issue_raised',
+                                child: Text('Issue Raised')),
                             DropdownMenuItem(
                                 value: 'clinician_issues',
                                 child: Text('Clinical issues')),
@@ -717,8 +743,7 @@ class _AdminOrdersViewState extends State<AdminOrdersView> {
                           }))
                 ]),
                 const SizedBox(height: 16),
-                if (error != null)
-                  Text(error!, style: const TextStyle(color: DemoStyle.danger)),
+                if (error != null) const SizedBox.shrink(),
                 if (loading || error == null)
                   loading
                       ? const Center(child: CircularProgressIndicator())
@@ -924,7 +949,8 @@ class _AdminOrderRow extends StatelessWidget {
           .any((entry) => entry is Map && entry['status'] == step);
   static String _statusTone(String status) => status == 'cancelled'
       ? 'red'
-      : {'qc_approved', 'manufacture_completed', 'dispatch_completed'}.contains(status)
+      : {'qc_approved', 'manufacture_completed', 'dispatch_completed'}
+              .contains(status)
           ? 'green'
           : 'blue';
   static String _currentStatusLabel(String status) => switch (status) {
@@ -959,7 +985,8 @@ class _AdminOrderRow extends StatelessWidget {
               : 'grey';
   static String _manufacturingLabel(Map<String, dynamic> order) =>
       _reached(order, 'manufactured') ||
-              {'qc_approved', 'manufacture_completed', 'dispatch_completed'}.contains(order['status'])
+              {'qc_approved', 'manufacture_completed', 'dispatch_completed'}
+                  .contains(order['status'])
           ? 'Completed'
           : {'clinician_approved', 'manufacturing_in_process'}
                   .contains(order['status'])
@@ -967,8 +994,11 @@ class _AdminOrderRow extends StatelessWidget {
               : 'Not started';
   static String _manufacturingTone(Map<String, dynamic> order) =>
       _manufacturingLabel(order) == 'Completed' ? 'green' : 'grey';
-  static String _qcLabel(Map<String, dynamic> order) =>
-      {'qc_approved', 'manufacture_completed', 'dispatch_completed'}.contains(order['status'])
+  static String _qcLabel(Map<String, dynamic> order) => {
+        'qc_approved',
+        'manufacture_completed',
+        'dispatch_completed'
+      }.contains(order['status'])
           ? 'Approved'
           : {'manufactured', 'qc_issues'}.contains(order['status'])
               ? 'Pending'
@@ -1017,7 +1047,13 @@ class AdminPerformanceView extends StatefulWidget {
 
 class _AdminPerformanceViewState extends State<AdminPerformanceView> {
   Map<String, dynamic>? data;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   int year = DateTime.now().year;
   int month = DateTime.now().month;
   int top = 5;
@@ -1042,13 +1078,15 @@ class _AdminPerformanceViewState extends State<AdminPerformanceView> {
           child: FutureBuilder(
             future: result,
             builder: (context, snapshot) {
-              if (snapshot.hasError)
-                return const Text('Could not load clinics.');
+              if (snapshot.hasError) {
+                return ErrorNotificationFailure(error: snapshot.error!);
+              }
               if (!snapshot.hasData) return const LinearProgressIndicator();
               final clinics = (snapshot.data!['clinics'] as List)
                   .cast<Map<String, dynamic>>();
-              if (clinics.isEmpty)
+              if (clinics.isEmpty) {
                 return const Text('No clinics added this month.');
+              }
               return ListView(shrinkWrap: true, children: [
                 for (final clinic in clinics)
                   ListTile(
@@ -1079,11 +1117,12 @@ class _AdminPerformanceViewState extends State<AdminPerformanceView> {
     try {
       final result = await widget.api
           .request('GET', '/api/performance?year=$year&month=$month');
-      if (mounted)
+      if (mounted) {
         setState(() {
           data = result;
           error = null;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
@@ -1192,9 +1231,7 @@ class _AdminPerformanceViewState extends State<AdminPerformanceView> {
                                   })),
                         ]),
                         const SizedBox(height: 20),
-                        if (error != null)
-                          Text(error!,
-                              style: const TextStyle(color: DemoStyle.danger)),
+                        if (error != null) const SizedBox.shrink(),
                         Expanded(
                             child: data == null
                                 ? const Center(
@@ -1313,8 +1350,9 @@ class _AdminPerformanceViewState extends State<AdminPerformanceView> {
 
   List<dynamic> _ranking() {
     final rows = List<dynamic>.from(data!['ranking'] as List);
-    if (rankBy == 'Clinics')
+    if (rankBy == 'Clinics') {
       rows.sort((a, b) => (b['clinics'] as num).compareTo(a['clinics'] as num));
+    }
     return rows.take(top).toList();
   }
 

@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'branding.dart';
 import 'role_shell.dart';
 import 'package:flutter/material.dart';
@@ -41,7 +42,12 @@ class _CadOrdersPageState extends State<CadOrdersPage> {
   int? clinicId;
   int page = 1, total = 0;
   bool loading = true;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
 
   @override
   void initState() {
@@ -61,7 +67,8 @@ class _CadOrdersPageState extends State<CadOrdersPage> {
   Future<void> refreshOverview() async {
     try {
       final data = await widget.api.request('GET', '/api/cad/overview');
-      SidebarCounts.set(widget.api, 'planning_orders', data['all_orders'] as int);
+      SidebarCounts.set(
+          widget.api, 'planning_orders', data['all_orders'] as int);
       if (mounted) setState(() => overview = data);
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -109,8 +116,7 @@ class _CadOrdersPageState extends State<CadOrdersPage> {
       padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 6),
-            child: BrandLogo()),
+            padding: EdgeInsets.symmetric(horizontal: 6), child: BrandLogo()),
         const SizedBox(height: 24),
         Container(
             padding: const EdgeInsets.all(10),
@@ -281,10 +287,7 @@ class _CadOrdersPageState extends State<CadOrdersPage> {
                                     })),
                           ]),
                           const SizedBox(height: 16),
-                          if (error != null)
-                            Text(error!,
-                                style:
-                                    const TextStyle(color: DemoStyle.danger)),
+                          if (error != null) const SizedBox.shrink(),
                           Expanded(
                               child: loading
                                   ? const Center(
@@ -310,49 +313,51 @@ class _CadOrdersPageState extends State<CadOrdersPage> {
                                                       subtitle: Text(
                                                           'Case ID: ${orders[i]['case_id'] ?? '—'}\n'
                                                           '${(orders[i]['clinic'] as Map?)?['name'] ?? ''}  •  ${orderStatusLabel(orders[i]['status'])}'),
-                                                      trailing: const Icon(
-                                                          Icons.chevron_right))))
+                                                      trailing: const Icon(Icons
+                                                          .chevron_right))))
                                           : Align(
                                               alignment: Alignment.topCenter,
                                               child: SingleChildScrollView(
                                                   child: SingleChildScrollView(
-                                                      scrollDirection: Axis.horizontal,
+                                                      scrollDirection:
+                                                          Axis.horizontal,
                                                       child: SizedBox(
                                                           width: 1060,
                                                           child: DemoPanel(
-                                                              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                                                            Container(
-                                                                color: DemoStyle
-                                                                    .surface2,
-                                                                padding:
-                                                                    const EdgeInsets
-                                                                        .all(
-                                                                        12),
-                                                                child: const _CadRow(
-                                                                    header:
-                                                                        true)),
-                                                            for (final order
-                                                                in orders) ...[
-                                                              const Divider(
-                                                                  height: 1,
-                                                                  color:
-                                                                      DemoStyle
+                                                              child: Column(
+                                                                  mainAxisSize:
+                                                                      MainAxisSize
+                                                                          .min,
+                                                                  children: [
+                                                                Container(
+                                                                    color: DemoStyle
+                                                                        .surface2,
+                                                                    padding:
+                                                                        const EdgeInsets
+                                                                            .all(
+                                                                            12),
+                                                                    child: const _CadRow(
+                                                                        header:
+                                                                            true)),
+                                                                for (final order
+                                                                    in orders) ...[
+                                                                  const Divider(
+                                                                      height: 1,
+                                                                      color: DemoStyle
                                                                           .line),
-                                                              InkWell(
-                                                                  onTap: () =>
-                                                                      openOrder(
-                                                                          order),
-                                                                  child: Padding(
-                                                                      padding: const EdgeInsets
-                                                                          .all(
-                                                                          12),
-                                                                      child: _CadRow(
-                                                                          order:
-                                                                              order,
-                                                                          onView: () =>
-                                                                              openOrder(order)))),
-                                                            ],
-                                                          ]))))))),
+                                                                  InkWell(
+                                                                      onTap: () =>
+                                                                          openOrder(
+                                                                              order),
+                                                                      child: Padding(
+                                                                          padding: const EdgeInsets
+                                                                              .all(
+                                                                              12),
+                                                                          child: _CadRow(
+                                                                              order: order,
+                                                                              onView: () => openOrder(order)))),
+                                                                ],
+                                                              ]))))))),
                           if (total > 25)
                             Row(
                                 mainAxisAlignment: MainAxisAlignment.end,

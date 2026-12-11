@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'branding.dart';
 import 'role_shell.dart';
 import 'package:flutter/material.dart';
@@ -41,7 +42,12 @@ class _LabOrdersPageState extends State<LabOrdersPage> {
   int? clinicId;
   int page = 1, total = 0;
   bool loading = true;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
 
   @override
   void initState() {
@@ -61,7 +67,8 @@ class _LabOrdersPageState extends State<LabOrdersPage> {
   Future<void> refreshOverview() async {
     try {
       final data = await widget.api.request('GET', '/api/lab/overview');
-      SidebarCounts.set(widget.api, 'production_orders', data['all_orders'] as int);
+      SidebarCounts.set(
+          widget.api, 'production_orders', data['all_orders'] as int);
       if (mounted) setState(() => overview = data);
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -109,8 +116,7 @@ class _LabOrdersPageState extends State<LabOrdersPage> {
       padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 6),
-            child: BrandLogo()),
+            padding: EdgeInsets.symmetric(horizontal: 6), child: BrandLogo()),
         const SizedBox(height: 24),
         Container(
             padding: const EdgeInsets.all(10),
@@ -182,201 +188,193 @@ class _LabOrdersPageState extends State<LabOrdersPage> {
     final compact = MediaQuery.sizeOf(context).width <= 900;
     final clinics = (overview['clinics'] as List?) ?? [];
     final content = Center(
-            child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1180),
-                child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const DemoPageHeading(
-                              title: 'Orders',
-                              subtitle:
-                                  'Orders approved by the clinic and assigned by the Planning team appear here. Start manufacturing, then send the order to QC.'),
-                          const SizedBox(height: 20),
-                          SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(children: [
-                                for (final tab in _labTabs)
-                                  Padding(
-                                      padding: const EdgeInsets.only(right: 8),
-                                      child: ChoiceChip(
-                                          label: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(tab.$2),
-                                                const SizedBox(width: 6),
-                                                Text(
-                                                    '${overview[tab.$1.isEmpty ? 'all_orders' : tab.$1] ?? '—'}',
-                                                    style: const TextStyle(
-                                                        fontFamily: 'monospace',
-                                                        fontSize: 11)),
-                                              ]),
-                                          selected: group == tab.$1,
-                                          selectedColor: DemoStyle.accent,
-                                          backgroundColor: Colors.white,
-                                          labelStyle: TextStyle(
-                                              color: group == tab.$1
-                                                  ? Colors.white
-                                                  : DemoStyle.ink),
-                                          side: BorderSide(
-                                              color: group == tab.$1
-                                                  ? DemoStyle.accent
-                                                  : DemoStyle.line),
-                                          showCheckmark: false,
-                                          onSelected: (_) {
-                                            setState(() => group = tab.$1);
-                                            page = 1;
-                                            refresh();
-                                          })),
-                              ])),
-                          const SizedBox(height: 16),
-                          Row(children: [
-                            Expanded(
-                                child: TextField(
-                                    controller: search,
-                                    decoration: InputDecoration(
-                                        prefixIcon: const Icon(Icons.search),
-                                        hintText:
-                                            'Search patient, clinic or order ID',
-                                        suffixIcon: IconButton(
-                                            tooltip: 'Search',
-                                            icon:
-                                                const Icon(Icons.arrow_forward),
-                                            onPressed: () {
-                                              query = search.text.trim();
-                                              page = 1;
-                                              refresh();
-                                            })),
-                                    onSubmitted: (value) {
-                                      query = value.trim();
-                                      page = 1;
-                                      refresh();
-                                    })),
-                            const SizedBox(width: 10),
-                            SizedBox(
-                                width: compact ? 140 : 180,
-                                child: DropdownButtonFormField<int?>(
-                                    initialValue: clinicId,
-                                    isExpanded: true,
-                                    decoration: const InputDecoration(),
-                                    items: [
-                                      const DropdownMenuItem<int?>(
-                                          value: null,
-                                          child: Text('All clinics')),
-                                      for (final clinic in clinics)
-                                        DropdownMenuItem<int?>(
-                                            value: clinic['id'] as int,
-                                            child: Text('${clinic['name']}',
-                                                overflow:
-                                                    TextOverflow.ellipsis))
-                                    ],
-                                    onChanged: (value) {
-                                      setState(() => clinicId = value);
-                                      page = 1;
-                                      refresh();
-                                    })),
-                          ]),
-                          const SizedBox(height: 16),
-                          if (error != null)
-                            Text(error!,
-                                style:
-                                    const TextStyle(color: DemoStyle.danger)),
-                          Expanded(
-                              child: loading
+        child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1180),
+            child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const DemoPageHeading(
+                          title: 'Orders',
+                          subtitle:
+                              'Orders approved by the clinic and assigned by the Planning team appear here. Start manufacturing, then send the order to QC.'),
+                      const SizedBox(height: 20),
+                      SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(children: [
+                            for (final tab in _labTabs)
+                              Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: ChoiceChip(
+                                      label: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(tab.$2),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                                '${overview[tab.$1.isEmpty ? 'all_orders' : tab.$1] ?? '—'}',
+                                                style: const TextStyle(
+                                                    fontFamily: 'monospace',
+                                                    fontSize: 11)),
+                                          ]),
+                                      selected: group == tab.$1,
+                                      selectedColor: DemoStyle.accent,
+                                      backgroundColor: Colors.white,
+                                      labelStyle: TextStyle(
+                                          color: group == tab.$1
+                                              ? Colors.white
+                                              : DemoStyle.ink),
+                                      side: BorderSide(
+                                          color: group == tab.$1
+                                              ? DemoStyle.accent
+                                              : DemoStyle.line),
+                                      showCheckmark: false,
+                                      onSelected: (_) {
+                                        setState(() => group = tab.$1);
+                                        page = 1;
+                                        refresh();
+                                      })),
+                          ])),
+                      const SizedBox(height: 16),
+                      Row(children: [
+                        Expanded(
+                            child: TextField(
+                                controller: search,
+                                decoration: InputDecoration(
+                                    prefixIcon: const Icon(Icons.search),
+                                    hintText:
+                                        'Search patient, clinic or order ID',
+                                    suffixIcon: IconButton(
+                                        tooltip: 'Search',
+                                        icon: const Icon(Icons.arrow_forward),
+                                        onPressed: () {
+                                          query = search.text.trim();
+                                          page = 1;
+                                          refresh();
+                                        })),
+                                onSubmitted: (value) {
+                                  query = value.trim();
+                                  page = 1;
+                                  refresh();
+                                })),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                            width: compact ? 140 : 180,
+                            child: DropdownButtonFormField<int?>(
+                                initialValue: clinicId,
+                                isExpanded: true,
+                                decoration: const InputDecoration(),
+                                items: [
+                                  const DropdownMenuItem<int?>(
+                                      value: null, child: Text('All clinics')),
+                                  for (final clinic in clinics)
+                                    DropdownMenuItem<int?>(
+                                        value: clinic['id'] as int,
+                                        child: Text('${clinic['name']}',
+                                            overflow: TextOverflow.ellipsis))
+                                ],
+                                onChanged: (value) {
+                                  setState(() => clinicId = value);
+                                  page = 1;
+                                  refresh();
+                                })),
+                      ]),
+                      const SizedBox(height: 16),
+                      if (error != null) const SizedBox.shrink(),
+                      Expanded(
+                          child: loading
+                              ? const Center(child: CircularProgressIndicator())
+                              : orders.isEmpty
                                   ? const Center(
-                                      child: CircularProgressIndicator())
-                                  : orders.isEmpty
-                                      ? const Center(
-                                          child: Text('No matching orders.'))
-                                      : compact
-                                          ? ListView.separated(
-                                              itemCount: orders.length,
-                                              separatorBuilder: (_, __) =>
-                                                  const SizedBox(height: 8),
-                                              itemBuilder: (_, i) => DemoPanel(
-                                                  child: ListTile(
-                                                      onTap: () =>
-                                                          openOrder(orders[i]),
-                                                      title: Text(
-                                                          '${orders[i]['order_id']}  •  ${orders[i]['patient_name']}',
-                                                          style: const TextStyle(
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w700)),
-                                                      subtitle: Text(
-                                                          '${(orders[i]['clinic'] as Map?)?['name'] ?? ''}  •  ${_labStatus(orders[i])}  •  ${_labProgress(orders[i])}'),
-                                                      trailing: const Icon(
-                                                          Icons.chevron_right))))
-                                          : Align(
-                                              alignment: Alignment.topCenter,
+                                      child: Text('No matching orders.'))
+                                  : compact
+                                      ? ListView.separated(
+                                          itemCount: orders.length,
+                                          separatorBuilder: (_, __) =>
+                                              const SizedBox(height: 8),
+                                          itemBuilder: (_, i) => DemoPanel(
+                                              child: ListTile(
+                                                  onTap: () =>
+                                                      openOrder(orders[i]),
+                                                  title: Text(
+                                                      '${orders[i]['order_id']}  •  ${orders[i]['patient_name']}',
+                                                      style: const TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.w700)),
+                                                  subtitle: Text(
+                                                      '${(orders[i]['clinic'] as Map?)?['name'] ?? ''}  •  ${_labStatus(orders[i])}  •  ${_labProgress(orders[i])}'),
+                                                  trailing: const Icon(
+                                                      Icons.chevron_right))))
+                                      : Align(
+                                          alignment: Alignment.topCenter,
+                                          child: SingleChildScrollView(
                                               child: SingleChildScrollView(
-                                                  child: SingleChildScrollView(
-                                                      scrollDirection: Axis.horizontal,
-                                                      child: SizedBox(
-                                                          width: 1050,
-                                                          child: DemoPanel(
-                                                              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                                                            Container(
-                                                                color: DemoStyle
-                                                                    .surface2,
-                                                                padding:
-                                                                    const EdgeInsets
-                                                                        .all(
-                                                                        12),
-                                                                child: const _LabRow(
+                                                  scrollDirection: Axis.horizontal,
+                                                  child: SizedBox(
+                                                      width: 1050,
+                                                      child: DemoPanel(
+                                                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                                        Container(
+                                                            color: DemoStyle
+                                                                .surface2,
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .all(12),
+                                                            child:
+                                                                const _LabRow(
                                                                     header:
                                                                         true)),
-                                                            for (final order
-                                                                in orders) ...[
-                                                              const Divider(
-                                                                  height: 1,
-                                                                  color:
-                                                                      DemoStyle
-                                                                          .line),
-                                                              InkWell(
-                                                                  onTap: () =>
-                                                                      openOrder(
-                                                                          order),
-                                                                  child: Padding(
-                                                                      padding: const EdgeInsets
+                                                        for (final order
+                                                            in orders) ...[
+                                                          const Divider(
+                                                              height: 1,
+                                                              color: DemoStyle
+                                                                  .line),
+                                                          InkWell(
+                                                              onTap: () =>
+                                                                  openOrder(
+                                                                      order),
+                                                              child: Padding(
+                                                                  padding:
+                                                                      const EdgeInsets
                                                                           .all(
                                                                           12),
-                                                                      child: _LabRow(
-                                                                          order:
-                                                                              order))),
-                                                            ],
-                                                          ]))))))),
-                          if (total > 25)
-                            Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  Text('$total orders  •  page $page'),
-                                  IconButton(
-                                      onPressed: page > 1
-                                          ? () {
-                                              page--;
-                                              refresh();
-                                            }
-                                          : null,
-                                      icon: const Icon(Icons.chevron_left)),
-                                  IconButton(
-                                      onPressed: page * 25 < total
-                                          ? () {
-                                              page++;
-                                              refresh();
-                                            }
-                                          : null,
-                                      icon: const Icon(Icons.chevron_right)),
-                                ]),
-                        ]))));
+                                                                  child: _LabRow(
+                                                                      order:
+                                                                          order))),
+                                                        ],
+                                                      ]))))))),
+                      if (total > 25)
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Text('$total orders  •  page $page'),
+                              IconButton(
+                                  onPressed: page > 1
+                                      ? () {
+                                          page--;
+                                          refresh();
+                                        }
+                                      : null,
+                                  icon: const Icon(Icons.chevron_left)),
+                              IconButton(
+                                  onPressed: page * 25 < total
+                                      ? () {
+                                          page++;
+                                          refresh();
+                                        }
+                                      : null,
+                                  icon: const Icon(Icons.chevron_right)),
+                            ]),
+                    ]))));
     if (widget.embedded) return content;
     return RoleShell(sidebar: rail(compact), title: 'Orders', content: content);
   }
 }
 
-String _labStatus(Map<String, dynamic> order) => switch (
-    (order['production_progress'] as Map?)?['status_group']) {
+String _labStatus(Map<String, dynamic> order) =>
+    switch ((order['production_progress'] as Map?)?['status_group']) {
       'partially_manufactured' => 'Partially manufactured',
       'manufacturing_not_started' => 'Manufacturing not started',
       'manufacturing_in_process' => 'Manufacturing in process',
@@ -388,7 +386,9 @@ String _labStatus(Map<String, dynamic> order) => switch (
 
 String _labProgress(Map<String, dynamic> order) {
   final progress = order['production_progress'] as Map?;
-  if (progress == null || progress['planned'] == null || progress['planned'] == 0) {
+  if (progress == null ||
+      progress['planned'] == null ||
+      progress['planned'] == 0) {
     return '—';
   }
   return '${progress['manufactured']} / ${progress['planned']}';

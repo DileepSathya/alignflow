@@ -203,8 +203,9 @@ class Api {
       throw ApiException('File exceeds 20 MB.');
     }
     final bytes = await file.readAsBytes();
-    if (bytes.length > 20 * 1024 * 1024)
+    if (bytes.length > 20 * 1024 * 1024) {
       throw ApiException('File exceeds 20 MB.');
+    }
     final request = http.MultipartRequest(
         'POST', Uri.parse('$serverAddress/api/orders/$orderId/documents'));
     if (token != null) request.headers['Authorization'] = 'Bearer $token';

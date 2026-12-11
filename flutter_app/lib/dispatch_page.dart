@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -190,10 +191,7 @@ class _DispatchPageState extends State<DispatchPage> {
                       const SizedBox(height: 16),
                       Expanded(
                           child: snapshot.hasError
-                              ? Center(
-                                  child: Text('${snapshot.error}',
-                                      style: const TextStyle(
-                                          color: DemoStyle.danger)))
+                              ? ErrorNotificationFailure(error: snapshot.error!)
                               : !snapshot.hasData
                                   ? const Center(
                                       child: CircularProgressIndicator())
@@ -450,12 +448,18 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
   final referenceNumber = TextEditingController();
   final courierName = TextEditingController();
   String? courierAgent;
-  String get courier => courierAgent == 'Others'
-      ? courierName.text.trim() : courierAgent ?? '';
+  String get courier =>
+      courierAgent == 'Others' ? courierName.text.trim() : courierAgent ?? '';
   int? packedValue(String text, dynamic expected) =>
       text.trim().isEmpty && expected == 0 ? 0 : int.tryParse(text);
   Map<String, dynamic>? order;
-  String? error;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   bool busy = false;
   int? selectedBatch;
 
@@ -469,7 +473,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
     try {
       final result = await widget.api.request(
           'GET', '/api/dispatch/orders/${Uri.encodeComponent(widget.orderId)}');
-      if (mounted)
+      if (mounted) {
         setState(() {
           order = result['order'] as Map<String, dynamic>;
           error = null;
@@ -481,6 +485,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
           courierAgent = null;
           courierName.clear();
         });
+      }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     }
@@ -492,9 +497,10 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
     final counted = batch?['quantities'] != null;
     final packed = counted
         ? {
-            for (final entry in packedCounts.entries.where((entry) => (batch?['quantities'] as Map).containsKey(entry.key)))
-              entry.key: packedValue(entry.value.text,
-                  (batch?['quantities'] as Map)[entry.key])!
+            for (final entry in packedCounts.entries.where((entry) =>
+                (batch?['quantities'] as Map).containsKey(entry.key)))
+              entry.key: packedValue(
+                  entry.value.text, (batch?['quantities'] as Map)[entry.key])!
           }
         : <String, int>{};
     final clinic = order!['clinic'] as Map? ?? {};
@@ -603,11 +609,12 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
           'PATCH',
           '/api/dispatch/orders/${Uri.encodeComponent(widget.orderId)}/shipping-address',
           value);
-      if (mounted)
+      if (mounted) {
         setState(() {
           order = result['order'] as Map<String, dynamic>;
           error = null;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     }
@@ -664,7 +671,8 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
         entry.key: packedValue(entry.value.text, expectedCounts?[entry.key])
     };
     final countsMatch = counted &&
-        expectedCounts.entries.every((entry) => packedValues[entry.key] == entry.value);
+        expectedCounts.entries
+            .every((entry) => packedValues[entry.key] == entry.value);
     final clinic = order?['clinic'] as Map? ?? {};
     final address =
         '${order?['shipping_address'] ?? clinic['business_address'] ?? ''}'
@@ -691,8 +699,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
           body: Center(
               child: error == null
                   ? const CircularProgressIndicator()
-                  : TextButton(
-                      onPressed: load, child: Text('$error · Retry'))));
+                  : TextButton(onPressed: load, child: const Text('Retry'))));
     }
     final heading = <Widget>[
       Align(
@@ -897,23 +904,38 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                           style: Theme.of(context).textTheme.titleMedium),
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
-                        value: courierAgent,
-                        decoration: const InputDecoration(labelText: 'Courier agent (required)'),
-                        items: const ['Maruthi', 'DTDC', 'Delhivery', 'APSRTC', 'TGSRTC', 'Others']
-                            .map((name) => DropdownMenuItem(value: name, child: Text(name))).toList(),
-                        onChanged: (value) => setState(() => courierAgent = value),
+                        initialValue: courierAgent,
+                        decoration: const InputDecoration(
+                            labelText: 'Courier agent (required)'),
+                        items: const [
+                          'Maruthi',
+                          'DTDC',
+                          'Delhivery',
+                          'APSRTC',
+                          'TGSRTC',
+                          'Others'
+                        ]
+                            .map((name) => DropdownMenuItem(
+                                value: name, child: Text(name)))
+                            .toList(),
+                        onChanged: (value) =>
+                            setState(() => courierAgent = value),
                       ),
-                      if (courierAgent == 'Others') TextField(
-                        controller: courierName,
-                        maxLength: 100,
-                        decoration: const InputDecoration(labelText: 'Courier name (required)'),
-                        onChanged: (_) => setState(() {}),
-                      ),
+                      if (courierAgent == 'Others')
+                        TextField(
+                          controller: courierName,
+                          maxLength: 100,
+                          decoration: const InputDecoration(
+                              labelText: 'Courier name (required)'),
+                          onChanged: (_) => setState(() {}),
+                        ),
                       const SizedBox(height: 12),
                       LayoutBuilder(builder: (context, constraints) {
                         if (counted) {
                           return Column(children: [
-                            for (final entry in packedCounts.entries.where((entry) => expectedCounts.containsKey(entry.key)))
+                            for (final entry in packedCounts.entries.where(
+                                (entry) =>
+                                    expectedCounts.containsKey(entry.key)))
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
                                 child: TextField(
@@ -925,8 +947,8 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                                   decoration: InputDecoration(
                                     labelText: const {
                                       'templates': 'Templates (combined)',
-    'upper_templates': 'Upper templates',
-    'lower_templates': 'Lower templates',
+                                      'upper_templates': 'Upper templates',
+                                      'lower_templates': 'Lower templates',
                                       'upper_aligners': 'Upper aligners',
                                       'lower_aligners': 'Lower aligners',
                                       'retainers': 'Retainers'
@@ -990,9 +1012,7 @@ class _DispatchDetailsPageState extends State<DispatchDetailsPage> {
                                     : entered == expected
                                         ? const Color(0xFF17693E)
                                         : DemoStyle.danger)),
-                      if (error != null)
-                        Text(error!,
-                            style: const TextStyle(color: DemoStyle.danger)),
+                      if (error != null) const SizedBox.shrink(),
                       const Divider(height: 32),
                       Text(
                           ready

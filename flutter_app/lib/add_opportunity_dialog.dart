@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -74,35 +75,48 @@ class _AddOpportunityDialogState extends State<AddOpportunityDialog> {
 
   String? validate(String name, String? value) {
     final text = value?.trim() ?? '';
-    if (text.isEmpty)
+    if (text.isEmpty) {
       return name == 'email'
           ? null
           : 'Enter ${name == 'contact_number' ? 'a contact number' : 'the ${fields[name]!.toLowerCase()}'}.';
+    }
     final limit = {
       'clinic_name': 100,
       'doctor_name': 100,
       'address': 250,
       'city': 60
     }[name];
-    if (limit != null && text.length > limit)
+    if (limit != null && text.length > limit) {
       return 'Use $limit characters or fewer.';
+    }
     if (name == 'email' &&
-        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(text))
+        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(text)) {
       return 'Enter a valid email address.';
-    if (name == 'contact_number' && !RegExp(r'^\d{10}$').hasMatch(text))
+    }
+    if (name == 'contact_number' && !RegExp(r'^\d{10}$').hasMatch(text)) {
       return 'Enter a 10-digit number.';
+    }
     return null;
   }
 
   Future<void> firstError(String name) async {
     final target = anchors[name]!.currentContext;
-    if (target != null)
+    if (target != null) {
       await Scrollable.ensureVisible(target,
           duration: const Duration(milliseconds: 200));
+    }
     if (mounted) focus[name]!.requestFocus();
   }
 
-  String? error;
+  String? _error;
+
+  String? get error => _error;
+
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   int get count => retained.length + photos.length;
   int? get id => widget.initial?['opportunity_id'] as int?;
 
@@ -160,8 +174,9 @@ class _AddOpportunityDialogState extends State<AddOpportunityDialog> {
                 ],
               ));
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => error = 'Could not open the photo. Please try again.');
+      }
     } finally {
       if (mounted) setState(() => picking = false);
     }
@@ -218,8 +233,9 @@ class _AddOpportunityDialogState extends State<AddOpportunityDialog> {
         Navigator.pop(context, true);
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => error = "Couldn't save the opportunity. Try again.");
+      }
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -314,25 +330,29 @@ class _AddOpportunityDialogState extends State<AddOpportunityDialog> {
       final selected = <OpportunityPhoto>[];
       for (final file in details.files) {
         if (!RegExp(r'\.(jpg|jpeg|png|webp)$', caseSensitive: false)
-            .hasMatch(file.name))
+            .hasMatch(file.name)) {
           throw PlatformException(
               code: 'type', message: "This file type isn't supported.");
-        if (await file.length() > 12 * 1024 * 1024)
+        }
+        if (await file.length() > 12 * 1024 * 1024) {
           throw PlatformException(
               code: 'size', message: 'Each photo must be 12 MB or smaller.');
+        }
         selected.add(OpportunityPhoto(await file.readAsBytes()));
       }
-      if (mounted)
+      if (mounted) {
         setState(() {
           photos.addAll(selected);
           photoError = null;
         });
+      }
     } on PlatformException catch (e) {
       if (mounted) setState(() => photoError = e.message);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
             () => photoError = 'Could not open the photo. Please try again.');
+      }
     }
   }
 
@@ -482,10 +502,7 @@ class _AddOpportunityDialogState extends State<AddOpportunityDialog> {
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (error != null) ...[
-              Semantics(
-                  liveRegion: true,
-                  child: Text(error!,
-                      style: const TextStyle(color: Color(0xFFB3261E)))),
+              Semantics(liveRegion: true, child: const SizedBox.shrink()),
               const SizedBox(height: 16)
             ],
             LayoutBuilder(

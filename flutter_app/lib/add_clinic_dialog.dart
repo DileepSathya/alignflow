@@ -1,3 +1,4 @@
+import 'error_notifications.dart';
 import 'package:flutter/material.dart';
 import 'api.dart';
 import 'opportunity_widgets.dart';
@@ -47,7 +48,14 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
   static const states = opportunityStates;
   int step = 0, open = 0;
   bool submitted = false, saving = false, showPassword = false;
-  String? error, usernameError;
+  String? usernameError;
+  String? _error;
+  String? get error => _error;
+  set error(String? value) {
+    _error = value;
+    if (value != null) ErrorNotifications.show(value);
+  }
+
   _Doctor? removedDoctor;
   int? removedIndex;
   final scrollController = ScrollController();
@@ -144,24 +152,27 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
   void focusFirstError() {
     FocusNode? target;
     if (step == 0) {
-      if (clinic.text.trim().isEmpty)
+      if (clinic.text.trim().isEmpty) {
         target = clinicFocus;
-      else if (phone(contact.text) != null)
+      } else if (phone(contact.text) != null) {
         target = contactFocus;
-      else if (mail(email.text) != null)
+      } else if (mail(email.text) != null) {
         target = emailFocus;
-      else if (address.text.trim().isEmpty)
+      } else if (address.text.trim().isEmpty) {
         target = addressFocus;
-      else if (state.text.trim().isEmpty)
+      } else if (state.text.trim().isEmpty) {
         target = stateFocus;
-      else if (city.text.trim().isEmpty) target = cityFocus;
+      } else if (city.text.trim().isEmpty) {
+        target = cityFocus;
+      }
     } else {
-      if (username.text.trim().isEmpty || usernameError != null)
+      if (username.text.trim().isEmpty || usernameError != null) {
         target = usernameFocus;
-      else if (password.text.length < 8)
+      } else if (password.text.length < 8) {
         target = passwordFocus;
-      else
+      } else {
         target = doctorFocus;
+      }
     }
     final selected = target;
     if (selected == null) return;
@@ -169,9 +180,10 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
       if (!mounted) return;
       selected.requestFocus();
       final fieldContext = selected.context;
-      if (fieldContext != null)
+      if (fieldContext != null) {
         Scrollable.ensureVisible(fieldContext,
             duration: const Duration(milliseconds: 250), alignment: 0.1);
+      }
     });
   }
 
@@ -263,12 +275,13 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
       setState(() => error = 'Select an existing opportunity.');
       return;
     }
-    if (validateStep1())
+    if (validateStep1()) {
       setState(() {
         step = 1;
         submitted = false;
         error = null;
       });
+    }
   }
 
   void addDoctor() {
@@ -288,9 +301,10 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
   void focusDoctor() => WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           doctorFocus.requestFocus();
-          if (doctorFocus.context != null)
+          if (doctorFocus.context != null) {
             Scrollable.ensureVisible(doctorFocus.context!,
                 duration: const Duration(milliseconds: 250));
+          }
         }
       });
 
@@ -314,9 +328,11 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
     removedDoctor = removed;
     removedIndex = index;
     setState(() {
-      if (open == index)
+      if (open == index) {
         open = index < doctors.length ? index : doctors.length - 1;
-      else if (open > index) open--;
+      } else if (open > index) {
+        open--;
+      }
     });
   }
 
@@ -374,12 +390,14 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
       if (!mounted) return;
       final reason = e.toString();
       setState(() {
-        if (reason.toLowerCase().contains('username'))
+        if (reason.toLowerCase().contains('username')) {
           usernameError = 'This username is taken';
-        else {
+        } else {
           error = reason;
           if (RegExp(r'state|city|clinic name|address', caseSensitive: false)
-              .hasMatch(reason)) step = 0;
+              .hasMatch(reason)) {
+            step = 0;
+          }
         }
       });
       if (usernameError != null) adminKey.currentState?.validate();
@@ -608,7 +626,7 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
       if (error != null)
         Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(error!, style: const TextStyle(color: Colors.red))),
+            child: const SizedBox.shrink()),
       const SizedBox(height: 12),
       Row(children: [
         TextButton(
@@ -643,10 +661,11 @@ class _AddClinicDialogState extends State<AddClinicDialog> {
         canPop: false,
         onPopInvokedWithResult: (didPop, result) {
           if (!didPop && !saving) {
-            if (step == 1)
+            if (step == 1) {
               setState(() => step = 0);
-            else
+            } else {
               dismiss();
+            }
           }
         },
         child: narrow

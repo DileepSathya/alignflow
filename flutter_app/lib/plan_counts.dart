@@ -1,4 +1,3 @@
-import 'document_section_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -111,7 +110,6 @@ class _PlanCountsState extends State<PlanCounts> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
-        final phone = SectionLayout.phoneOf(context) ?? c.maxWidth < 720;
         Widget group(String title, List<String> names) => Padding(
             padding: const EdgeInsets.only(bottom: 24),
             child:
