@@ -12,6 +12,7 @@ backend/*
 backend/app/*
 !backend/app/*.py
 !backend/app/schema.sql
+!backend/app/opportunity_schema.sql
 !backend/config.yaml
 !backend/requirements.txt
 !database/
