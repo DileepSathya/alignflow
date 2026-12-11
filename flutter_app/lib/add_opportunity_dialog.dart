@@ -271,7 +271,7 @@ class _AddOpportunityDialogState extends State<AddOpportunityDialog> {
                             : null,
                         semanticCounterText: fields[name],
                         hintText: const {
-                          'clinic_name': 'Sathya clinic',
+                          'clinic_name': 'clinic name',
                           'doctor_name': "Doctor's name",
                           'contact_number': '10-digit mobile number',
                           'email': 'name@example.com',

@@ -42,19 +42,19 @@ String orderStatusLabel(Object? status) =>
 String batchLabel(Map order, int number) {
   final batches = order['batches'] as List;
   final batch = batches[number - 1];
-  return 'Batch $number/${batches.length} Â·${batch['quantity']} aligners Â·${orderStatusLabel(batch['status'])}';
+  return 'Batch $number/${batches.length} ·${batch['quantity']} aligners ·${orderStatusLabel(batch['status'])}';
 }
 
 String assignedClinicianName(Map order) {
   final clinicianId = order['clinician_id'];
   final clinicians = (order['clinic'] as Map?)?['clinicians'] as List?;
-  if (clinicianId == null || clinicians == null) return 'â€”';
+  if (clinicianId == null || clinicians == null) return '—';
   for (final clinician in clinicians) {
     if (clinician is Map && clinician['clinician_id'] == clinicianId) {
-      return clinician['name']?.toString() ?? 'â€”';
+      return clinician['name']?.toString() ?? '—';
     }
   }
-  return 'â€”';
+  return '—';
 }
 
 const issueRecipients = {
@@ -558,6 +558,7 @@ class _OrdersPageState extends State<OrdersPage> {
                                         ])
                                   : ListView.separated(
                                       shrinkWrap: true,
+                                      physics: const NeverScrollableScrollPhysics(),
                                       itemCount: orders.length,
                                       separatorBuilder: (_, __) =>
                                           const Divider(
@@ -567,7 +568,7 @@ class _OrdersPageState extends State<OrdersPage> {
                                         return ListTile(
                                             onTap: () => openOrder(order),
                                             title: Text(
-                                                '${order['order_id']}  â€¢  ${order['patient_name']}',
+                                                '${order['order_id']}  •  ${order['patient_name']}',
                                                 style: const TextStyle(
                                                     fontWeight:
                                                         FontWeight.w600)),
@@ -579,7 +580,7 @@ class _OrdersPageState extends State<OrdersPage> {
                                       }))))),
       if (total > 25)
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          Text('$total orders  â€¢  page $page'),
+          Text('$total orders  •  page $page'),
           IconButton(
               onPressed: page > 1 ? () => refresh(newPage: page - 1) : null,
               icon: const Icon(Icons.chevron_left)),
@@ -905,7 +906,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                           builder: (_, snap) => Text(snap.hasError
                               ? 'Size unavailable'
                               : snap.data == null
-                                  ? 'Reading sizeâ€¦'
+                                  ? 'Reading size…'
                                   : '${(snap.data! / 1024).toStringAsFixed(1)} KB')),
                       trailing: IconButton(
                           icon: const Icon(Icons.close),
@@ -1004,7 +1005,7 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text([clinic['contact_number'], clinic['email']]
                 .where((v) => v != null && v.toString().isNotEmpty)
-                .join(' Â· '))),
+                .join(' · '))),
       const SizedBox(height: 12),
       DropdownButtonFormField<int>(
           key: fieldKeys[1],
@@ -1071,8 +1072,8 @@ class _CreateOrderDialogState extends State<CreateOrderDialog> {
                               Text(entry.value.isEmpty
                                   ? 'No files yet'
                                   : entry.key == 'photograph'
-                                      ? 'âœ“ ${entry.value.length} photos'
-                                      : 'âœ“ ${entry.value.length} ${entry.value.length == 1 ? 'file' : 'files'}'),
+                                      ? '✓ ${entry.value.length} photos'
+                                      : '✓ ${entry.value.length} ${entry.value.length == 1 ? 'file' : 'files'}'),
                               if (activeCategory == entry.key) ...[
                                 const LinearProgressIndicator(),
                                 Text(
@@ -1507,7 +1508,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       duration: const Duration(seconds: 5),
       content: Text(
-          'Requesting batch $number Â·$quantity ${quantity == 1 ? 'aligner' : 'aligners'}'),
+          'Requesting batch $number ·$quantity ${quantity == 1 ? 'aligner' : 'aligners'}'),
       action: SnackBarAction(
           label: 'Undo',
           onPressed: () {
@@ -1770,7 +1771,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                 keyboardType: TextInputType.number,
                                 decoration: InputDecoration(
                                     labelText:
-                                        'Number of batches (1â€“$total)'),
+                                        'Number of batches (1–$total)'),
                                 onChanged: (value) => update(() {
                                       count = int.tryParse(value);
                                       final length = count != null &&
@@ -1810,7 +1811,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     actions: [
                       if (mode == 'batches')
                         Text(
-                            'Allocated: $allocated / $total Â·${allocated <= total ? 'Remaining: ${total - allocated}' : 'Exceeds by: ${allocated - total}'}'),
+                            'Allocated: $allocated / $total ·${allocated <= total ? 'Remaining: ${total - allocated}' : 'Exceeds by: ${allocated - total}'}'),
                       TextButton(
                           onPressed: () => Navigator.pop(context),
                           child: const Text('Cancel')),
@@ -2177,7 +2178,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           ListTile(
             leading: Icon(expanded ? Icons.expand_more : Icons.chevron_right),
             title: Text(
-                'Issue #${item['number']} Â·${isOpen ? 'Open' : 'Resolved'}'),
+                'Issue #${item['number']} ·${isOpen ? 'Open' : 'Resolved'}'),
             trailing: (item['unread'] ?? 0) > 0 ? unreadBadge(item) : null,
             onTap: () => setState(() => issueExpansion[id] = !expanded),
           ),
@@ -2190,7 +2191,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(item['text'] as String),
-                      subtitle: Text('${item['by']} â†’ $recipient'),
+                      subtitle: Text('${item['by']} → $recipient'),
                       trailing: !workflowReadOnly &&
                               isOpen &&
                               item['can_resolve'] == true
@@ -2205,7 +2206,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                     PopupMenuItem(
                                         value: false,
                                         child: Text(
-                                            'Clarification only Â·resume interrupted stage')),
+                                            'Clarification only ·resume interrupted stage')),
                                     PopupMenuItem(
                                         value: true,
                                         child: Text('Plan revision required')),
@@ -2225,7 +2226,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                   {'raised_to': team})),
                     if (item['resolved_by'] != null)
                       Text(
-                          'Resolved by ${item['resolved_by']} Â·${item['requires_plan_revision'] == true ? 'Plan revision required' : 'Clarification only'}'),
+                          'Resolved by ${item['resolved_by']} ·${item['requires_plan_revision'] == true ? 'Plan revision required' : 'Clarification only'}'),
                     issueDiscussion(item, data),
                   ]),
             ),
@@ -2294,7 +2295,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               dense: true,
               title: Text(reply['text'] as String),
               subtitle:
-                  Text('${reply['by']} Â·${activityTimestamp(reply['at'])}'),
+                  Text('${reply['by']} ·${activityTimestamp(reply['at'])}'),
             );
           }),
         if (!workflowReadOnly && issue['resolved_at'] == null) ...[
@@ -2438,7 +2439,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final clock = [time.hour, time.minute, time.second]
         .map((part) => part.toString().padLeft(2, '0'))
         .join(':');
-    return '$date Â·$clock';
+    return '$date ·$clock';
   }
 
   String activityStatus(Object value) =>
@@ -2484,12 +2485,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     contentPadding: EdgeInsets.zero,
                     title: Text(entry['action'].toString()),
                     subtitle: Text([
-                      '${actor['name'] ?? 'Unknown user'} Â·'
+                      '${actor['name'] ?? 'Unknown user'} ·'
                           '${activityTimestamp(entry['at'])}',
                       if (next != null)
                         previous == null
                             ? activityStatus(next)
-                            : '${activityStatus(previous)} â†’ '
+                            : '${activityStatus(previous)} → '
                                 '${activityStatus(next)}',
                       if (details['assignee'] != null)
                         'Assigned to ${details['assignee']}',
@@ -2678,7 +2679,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     version: selectedVersion['version'] as int?,
                     initialText: treatmentPlanNote(
                       patient: data['patient_name'] as String? ?? '',
-                      doctor: doctor == 'â€”' ? '' : doctor,
+                      doctor: doctor == '—' ? '' : doctor,
                       clinic:
                           (data['clinic'] as Map?)?['name'] as String? ?? '',
                       quantities:
@@ -2707,7 +2708,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             ),
           if (versions.isNotEmpty && documents.isEmpty)
             Text('No documents in V$selected.'),
-          if (selected != latest) const Text('Historical version Â·read-only'),
+          if (selected != latest) const Text('Historical version ·read-only'),
         ],
         for (final document in documents) documentTile(data, document),
         if (documents.isEmpty && versions.isEmpty) const Text('No files yet'),
@@ -2944,7 +2945,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       version: selectedVersion['version'] as int?,
                       initialText: treatmentPlanNote(
                         patient: data['patient_name'] as String? ?? '',
-                        doctor: doctor == 'â€”' ? '' : doctor,
+                        doctor: doctor == '—' ? '' : doctor,
                         clinic:
                             (data['clinic'] as Map?)?['name'] as String? ?? '',
                         quantities:
@@ -2993,7 +2994,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             ),
           if (versions.isNotEmpty && documents.isEmpty)
             Text('No documents in V$selected.'),
-          if (selected != latest) const Text('Historical version Â·read-only'),
+          if (selected != latest) const Text('Historical version ·read-only'),
         ],
         if (uploadCategory == category && uploadingName != null)
           ListTile(
@@ -3118,7 +3119,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         builder: (context, c) => FileCard(
                 name: name,
                 meta:
-                    '${video ? 'Video' : image ? 'Image' : 'Document'} Â· Uploaded by ${document['by']} (${document['role']})',
+                    '${video ? 'Video' : image ? 'Image' : 'Document'} · Uploaded by ${document['by']} (${document['role']})',
                 icon: video
                     ? Icons.videocam_outlined
                     : image
@@ -3166,7 +3167,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     return ListTile(
       title: Text(document['name'] as String),
       subtitle: Text('Uploaded by ${document['by']} (${document['role']})'
-          '${unclassified ? ' â€¢ Needs classification' : ''}'),
+          '${unclassified ? ' • Needs classification' : ''}'),
       onTap: () => downloadFile(document),
       trailing: unclassified && widget.role == 'admin'
           ? PopupMenuButton<String>(
@@ -3457,8 +3458,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     final requestLabel = counted
         ? 'Request batch $requestNumber'
         : incremental
-            ? 'Request batch $requestNumber Â·$remaining remaining'
-            : 'Request batch $requestNumber Â·$requestQuantity ${requestQuantity == 1 ? 'aligner' : 'aligners'}';
+            ? 'Request batch $requestNumber ·$remaining remaining'
+            : 'Request batch $requestNumber ·$requestQuantity ${requestQuantity == 1 ? 'aligner' : 'aligners'}';
     final alignerVersions = (data?['aligner_versions'] as List? ?? []);
     final viewedVersion =
         selectedAlignerVersion ?? data?['aligner_version'] as int?;
@@ -3608,13 +3609,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 'patient & Casenotes',
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Name: ${data['patient_name']}'),
-                  Text('Patient ID: ${data['patient_id'] ?? 'â€”'}'),
-                  Text('Case ID: ${data['case_id'] ?? 'â€”'}'),
+                  Text('Patient ID: ${data['patient_id'] ?? '—'}'),
+                  Text('Case ID: ${data['case_id'] ?? '—'}'),
                   Text(
-                      'Clinic patient ID: ${data['clinic_patient_id'] ?? 'â€”'}'),
-                  Text('Mobile: ${data['patient_mobile_number'] ?? 'â€”'}'),
-                  Text('Email: ${data['patient_email'] ?? 'â€”'}'),
-                  Text('Age: ${data['age'] ?? 'â€”'}'),
+                      'Clinic patient ID: ${data['clinic_patient_id'] ?? '—'}'),
+                  Text('Mobile: ${data['patient_mobile_number'] ?? '—'}'),
+                  Text('Email: ${data['patient_email'] ?? '—'}'),
+                  Text('Age: ${data['age'] ?? '—'}'),
                   const Divider(height: 16, thickness: 1),
                   Text('Case notes: ${data['notes'] ?? ''}'),
                   if (widget.role == 'marketing')
@@ -3630,7 +3631,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                   Text('Name: ${(data['clinic'] as Map)['name']}'),
                   Text('Doctor: ${assignedClinicianName(data)}'),
                   Text('Contact: ${(data['clinic'] as Map)['contact']}'),
-                  Text('Email: ${(data['clinic'] as Map)['email'] ?? 'â€”'}'),
+                  Text('Email: ${(data['clinic'] as Map)['email'] ?? '—'}'),
                   Text(
                       'Business address: ${(data['clinic'] as Map)['business_address']}'),
                 ]),
@@ -3701,7 +3702,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       for (final item in data['comments'] as List)
                         ListTile(
                             title: Text(item['text'] as String),
-                            subtitle: Text('${item['by']} â€¢ ${item['at']}')),
+                            subtitle: Text('${item['by']} • ${item['at']}')),
                       if (!workflowReadOnly &&
                           !['admin', 'clinician'].contains(widget.role))
                         TextField(
@@ -3865,7 +3866,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                             height: 6),
                                                         DemoStatusPill(
                                                             label:
-                                                                '${(data['batches'] as List?)?.isNotEmpty == true ? 'Batch ${data['current_batch']} Â·' : ''}${orderStatusLabel(data['status'])}',
+                                                                '${(data['batches'] as List?)?.isNotEmpty == true ? 'Batch ${data['current_batch']} ·' : ''}${orderStatusLabel(data['status'])}',
                                                             color: const {
                                                               'qc_approved',
                                                               'dispatch_completed'
@@ -3934,12 +3935,12 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                             const SizedBox(height: 8),
                                             if (compact)
                                               Text(
-                                                  '$viewedQuantity aligners Â·Planner: ${(data['assigned_planner'] as Map?)?['name'] ?? 'â€”'}',
+                                                  '$viewedQuantity aligners ·Planner: ${(data['assigned_planner'] as Map?)?['name'] ?? '—'}',
                                                   style: const TextStyle(
                                                       fontSize: 13,
                                                       color: DemoStyle.muted)),
                                             Text(
-                                                'Created ${activityTimestamp(data['created_at'])} by ${(data['created_by'] as Map?)?['name'] ?? 'Unknown user'} Â·Modified ${activityTimestamp(data['updated_at'])}',
+                                                'Created ${activityTimestamp(data['created_at'])} by ${(data['created_by'] as Map?)?['name'] ?? 'Unknown user'} ·Modified ${activityTimestamp(data['updated_at'])}',
                                                 style: const TextStyle(
                                                     fontSize: 12,
                                                     color: DemoStyle.muted)),
@@ -3955,7 +3956,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                                                 selectedAlignerVersion !=
                                                     data['aligner_version'])
                                               const Text(
-                                                  'Viewing an older version Â·read only'),
+                                                  'Viewing an older version ·read only'),
                                             if (error != null)
                                               Text(error!,
                                                   style: const TextStyle(
@@ -4373,6 +4374,6 @@ String formatBatchCounts(Map? counts, Map<String, int> allocated) {
     return range == null ? '${counts[key]}' : '${counts[key]} ($range)';
   }
 
-  return '${counts.containsKey('templates') ? "Templates ${counts['templates']}" : "Upper templates ${counts['upper_templates']} Â· Lower templates ${counts['lower_templates']}"}  |  Upper ${arch('upper_aligners')}  |  '
+  return '${counts.containsKey('templates') ? "Templates ${counts['templates']}" : "Upper templates ${counts['upper_templates']} · Lower templates ${counts['lower_templates']}"}  |  Upper ${arch('upper_aligners')}  |  '
       'Lower ${arch('lower_aligners')}  |  Retainers ${counts['retainers']}';
 }
