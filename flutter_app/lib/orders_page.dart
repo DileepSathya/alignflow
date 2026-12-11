@@ -2589,9 +2589,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               raisedAt != null &&
               !versionCreatedAt.isBefore(raisedAt);
         });
+    final documentTeamIssueOpen = data['status'] == 'issue_raised' &&
+        (data['issues'] as List? ?? []).any((issue) =>
+            (widget.role == 'admin' ? ['scanner', 'marketing'].contains(issue['raised_to']) : issue['raised_to'] == widget.role) && issue['resolved_at'] == null);
     final canEditVersioned = !workflowReadOnly &&
         (data['status'] != 'issue_raised' ||
-            planningIssueOpen && ['planning', 'admin'].contains(widget.role));
+            planningIssueOpen && ['planning', 'admin'].contains(widget.role) ||
+            documentTeamIssueOpen && ['scanner', 'marketing', 'admin'].contains(widget.role));
     final canEditVersionedDocuments = const {
       'scanner_review',
       'scanner_missing',
@@ -2681,8 +2685,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                       ? ['planning', 'admin'].contains(widget.role)
                       : (widget.role == 'admin' ||
                               data['can_prepare_documents'] == true) &&
-                          ['scanner_review', 'scanner_missing']
-                              .contains(data['status']))))
+                          (['scanner_review', 'scanner_missing']
+                              .contains(data['status']) || documentTeamIssueOpen && ['scanner', 'marketing', 'admin'].contains(widget.role)))))
             OutlinedButton.icon(
               onPressed: busy
                   ? null
@@ -2760,8 +2764,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     ? ['planning', 'admin'].contains(widget.role)
                     : (widget.role == 'admin' ||
                             data['can_prepare_documents'] == true) &&
-                        ['scanner_review', 'scanner_missing']
-                            .contains(data['status']))))
+                        (['scanner_review', 'scanner_missing']
+                            .contains(data['status']) || documentTeamIssueOpen && ['scanner', 'marketing', 'admin'].contains(widget.role)))))
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -2829,9 +2833,13 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               raisedAt != null &&
               !versionCreatedAt.isBefore(raisedAt);
         });
+    final documentTeamIssueOpen = data['status'] == 'issue_raised' &&
+        (data['issues'] as List? ?? []).any((issue) =>
+            (widget.role == 'admin' ? ['scanner', 'marketing'].contains(issue['raised_to']) : issue['raised_to'] == widget.role) && issue['resolved_at'] == null);
     final canEditVersioned = !workflowReadOnly &&
         (data['status'] != 'issue_raised' ||
-            planningIssueOpen && ['planning', 'admin'].contains(widget.role));
+            planningIssueOpen && ['planning', 'admin'].contains(widget.role) ||
+            documentTeamIssueOpen && ['scanner', 'marketing', 'admin'].contains(widget.role));
     final canEditVersionedDocuments = const {
       'scanner_review',
       'scanner_missing',
@@ -2904,8 +2912,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                         ? ['planning', 'admin'].contains(widget.role)
                         : (widget.role == 'admin' ||
                                 data['can_prepare_documents'] == true) &&
-                            ['scanner_review', 'scanner_missing']
-                                .contains(data['status']))))
+                            (['scanner_review', 'scanner_missing']
+                                .contains(data['status']) || documentTeamIssueOpen && ['scanner', 'marketing', 'admin'].contains(widget.role)))))
               OutlinedButton.icon(
                 onPressed: busy
                     ? null
@@ -3025,8 +3033,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                     ? ['planning', 'admin'].contains(widget.role)
                     : (widget.role == 'admin' ||
                             data['can_prepare_documents'] == true) &&
-                        ['scanner_review', 'scanner_missing']
-                            .contains(data['status']))))
+                        (['scanner_review', 'scanner_missing']
+                            .contains(data['status']) || documentTeamIssueOpen && ['scanner', 'marketing', 'admin'].contains(widget.role)))))
           UploadDropArea(
             onDrop: busy
                 ? null

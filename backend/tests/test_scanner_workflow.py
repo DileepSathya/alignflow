@@ -17,6 +17,27 @@ ADMIN = {'id': 1, 'name': 'Admin', 'role': 'admin'}
 PLANNER = {'id': 20, 'name': 'Planner', 'role': 'planning'}
 
 class ScannerTests(unittest.TestCase):
+    def test_issue_recipient_can_version_and_upload_case_documents(self):
+        self.store.update_one.side_effect = lambda guard, change: SimpleNamespace(
+            matched_count=1 if self.update(guard, change) else 0)
+        with tempfile.TemporaryDirectory() as directory, patch.object(main.settings, 'data_dir', Path(directory)):
+            for user in (MARKETING, SCANNER):
+                self.doc.update(status='issue_raised', issues=[{'id': 'team-issue', 'raised_to': user['role'], 'resolved_at': None}])
+                for category, filename in [('scan', 'upper.stl'), ('xray', 'opg.pdf'), ('photograph', 'front.jpg')]:
+                    if category == 'scan':
+                        main.create_scan_version(self.doc['order_id'], user=user)
+                    else:
+                        main.create_image_version(self.doc['order_id'], category, user=user)
+                    upload = UploadFile(filename=filename, file=io.BytesIO(b'file'),
+                                        headers=Headers({'content-type': 'application/octet-stream'}))
+                    result = asyncio.run(main.upload_order_document(self.doc['order_id'], upload,
+                                         user=user, category=category, image_version=main.latest_image_version(self.doc, category) if category != 'scan' else None))['order']
+                    self.assertEqual(result['documents'][-1]['category'], category)
+                other = SCANNER if user == MARKETING else MARKETING
+                self.assert_status(403, main.create_scan_version, self.doc['order_id'], user=other)
+                self.doc['issues'][0]['resolved_at'] = main.now()
+                self.assert_status(403, main.create_scan_version, self.doc['order_id'], user=user)
+
     def test_document_preparation_permission_survives_mutation_response(self):
         for user in (SCANNER, MARKETING, ADMIN):
             with self.subTest(role=user['role']):

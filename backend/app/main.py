@@ -1148,6 +1148,12 @@ def latest_image_version(doc, category):
     return max((v["version"] for v in image_versions(doc, category)), default=0)
 
 
+def can_edit_case_issue_documents(doc, user):
+    return (doc.get("status") == "issue_raised" and user["role"] in {"scanner", "marketing", "admin"}
+            and any(issue.get("raised_to") in ({"scanner", "marketing"} if user["role"] == "admin" else {user["role"]}) and issue.get("resolved_at") is None
+                    for issue in doc.get("issues", [])))
+
+
 def plan_versions(doc):
     if doc.get("plan_versions"):
         return deepcopy(doc["plan_versions"])
@@ -1244,11 +1250,8 @@ def create_scan_version(order_id: str, user=Depends(current_user)):
         raise HTTPException(status_code=409, detail="Order is cancelled")
     if doc["status"] not in SCANNER_STEPS + [DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]:
         raise HTTPException(status_code=409, detail="Scan is read-only")
-    if doc["status"] == "issue_raised" and not (
-            user["role"] in {"planning", "admin"} and
-            any(issue.get("raised_to") == "planning" and issue.get("resolved_at") is None
-                for issue in doc.get("issues", []))):
-        raise HTTPException(status_code=403, detail="Only planning can update scan versions for an open planning issue")
+    if doc["status"] == "issue_raised" and not can_edit_case_issue_documents(doc, user):
+        raise HTTPException(status_code=403, detail="An open issue assigned to your document team is required")
     versions = scan_versions(doc)
     version = latest_scan_version(doc) + 1
     versions.append({"version": version, "created_at": now().isoformat(),
@@ -1262,7 +1265,7 @@ def create_image_version(order_id: str, category: str, user=Depends(current_user
     if category not in {"xray", "photograph"}:
         raise HTTPException(status_code=404, detail="Document category not found")
     doc = get_order(order_id, user)
-    if doc["status"] not in SCANNER_STEPS or (user["role"] != "admin" and not can_prepare_documents(doc, user)):
+    if not (doc["status"] in SCANNER_STEPS or can_edit_case_issue_documents(doc, user)) or (user["role"] != "admin" and not can_prepare_documents(doc, user)):
         raise HTTPException(status_code=403, detail="An editable case and document preparer are required")
     versions = image_versions(doc, category)
     version = latest_image_version(doc, category) + 1
@@ -3011,7 +3014,9 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
     doc = get_order(order_id, user)
     if doc["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Order is cancelled")
-    if doc["status"] == "issue_raised" and category in {"scan", "plan"} and not (
+    if doc["status"] == "issue_raised" and category == "scan" and not can_edit_case_issue_documents(doc, user):
+        raise HTTPException(status_code=403, detail="An open issue assigned to your document team is required")
+    if doc["status"] == "issue_raised" and category == "plan" and not (
             user["role"] in {"planning", "admin"} and
             any(issue.get("raised_to") == "planning" and issue.get("resolved_at") is None
                 for issue in doc.get("issues", []))):
@@ -3036,13 +3041,13 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
     if user["role"] == "planning" and category != "plan" and not issue_id:
         raise HTTPException(status_code=403, detail="Planners cannot edit case documents")
     if checklist_id:
-        if not can_prepare_documents(doc, user) or doc["status"] not in SCANNER_STEPS:
+        if not (user["role"] == "admin" or can_prepare_documents(doc, user)) or not (doc["status"] in SCANNER_STEPS or can_edit_case_issue_documents(doc, user)):
             raise HTTPException(status_code=403, detail="Checklist uploads require an editable case and a document preparer")
         item = next((i for i in doc.get("checklist", []) if i["id"] == checklist_id), None)
         if item is None or Path(file.filename or "").suffix.lower() not in item["extensions"]:
             raise HTTPException(status_code=400, detail="File type does not match the checklist item")
     if category in {"xray", "photograph"} and (
-            doc["status"] not in SCANNER_STEPS or
+            not (doc["status"] in SCANNER_STEPS or can_edit_case_issue_documents(doc, user)) or
             (user["role"] != "admin" and not can_prepare_documents(doc, user))):
         raise HTTPException(status_code=403, detail="Uploads require an editable case and a document preparer")
     if category in {"xray", "photograph"} and image_version is not None and image_version != (latest_image_version(doc, category) or 1):
