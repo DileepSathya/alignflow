@@ -1275,6 +1275,44 @@ def create_image_version(order_id: str, category: str, user=Depends(current_user
                                f"{category} version created", version=version)
 
 
+@app.delete("/api/orders/{order_id}/{category}-versions/{version}")
+def delete_document_version(order_id: str, category: str, version: int, user=Depends(current_user)):
+    if category not in {"scan", "plan", "xray", "photograph"}:
+        raise HTTPException(404, "Document category not found")
+    doc = get_order(order_id, user)
+    if category == "plan":
+        if user["role"] not in {"planning", "admin"}:
+            raise HTTPException(403, "Only planning and admin can edit plans")
+        if doc["status"] not in SCANNER_STEPS + [DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]:
+            raise HTTPException(409, "Plan is read-only")
+        if doc["status"] == "issue_raised" and not any(
+                issue.get("raised_to") == "planning" and issue.get("resolved_at") is None
+                for issue in doc.get("issues", [])):
+            raise HTTPException(409, "No open planning issue")
+        versions = plan_versions(doc)
+    elif category == "scan":
+        if user["role"] == "planning":
+            raise HTTPException(403, "Planners cannot edit scan documents")
+        if doc["status"] not in SCANNER_STEPS + [DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]:
+            raise HTTPException(409, "Scan is read-only")
+        if doc["status"] == "issue_raised" and not can_edit_case_issue_documents(doc, user):
+            raise HTTPException(403, "An open issue assigned to your document team is required")
+        versions = scan_versions(doc)
+    else:
+        if not (doc["status"] in SCANNER_STEPS or can_edit_case_issue_documents(doc, user)) or (user["role"] != "admin" and not can_prepare_documents(doc, user)):
+            raise HTTPException(403, "An editable case and document preparer are required")
+        versions = image_versions(doc, category)
+    if not versions or version != max(v["version"] for v in versions):
+        raise HTTPException(409, "Only the latest version can be deleted")
+    linked = checklist_document_ids(doc)
+    if any(document_category(item, linked) == category and item.get(f"{category}_version", 1) == version
+           for item in doc.get("documents", [])):
+        raise HTTPException(409, "Only versions without documents can be deleted")
+    remaining = [v for v in versions if v["version"] != version]
+    return save_scanner_change(doc, {f"{category}_versions": remaining}, user,
+                               f"{category} version deleted", version=version)
+
+
 def scan_document_ids(doc):
     linked = checklist_document_ids(doc)
     latest = latest_scan_version(doc)

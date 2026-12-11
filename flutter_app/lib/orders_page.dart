@@ -2558,6 +2558,46 @@ class _OrderDetailPageState extends State<OrderDetailPage>
     );
   }
 
+  Widget deleteVersionButton(Map<String, dynamic> data, String category,
+      int selected, int latest, bool empty, VoidCallback? rebuildMobilePage) {
+    final status = data['status'];
+    final issues = (data['issues'] as List? ?? []);
+    final issueAllowed = issues.any((issue) => issue['resolved_at'] == null &&
+        (category == 'plan'
+            ? issue['raised_to'] == 'planning'
+            : widget.role == 'admin'
+                ? ['scanner', 'marketing'].contains(issue['raised_to'])
+                : issue['raised_to'] == widget.role));
+    final editableStatus = ['scanner_review', 'scanner_missing',
+      'planner_document_review', 'submitted', 'planning_in_progress',
+      'issue_raised'].contains(status);
+    final allowed = !workflowReadOnly && editableStatus &&
+        (status != 'issue_raised' || issueAllowed) &&
+        (category == 'scan'
+            ? widget.role != 'planning'
+            : category == 'plan'
+                ? ['planning', 'admin'].contains(widget.role)
+                : (widget.role == 'admin' || data['can_prepare_documents'] == true) &&
+                    (['scanner_review', 'scanner_missing'].contains(status) ||
+                        status == 'issue_raised' && issueAllowed));
+    return FilledButton.icon(
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.red,
+        disabledBackgroundColor: Colors.grey.shade300,
+        disabledForegroundColor: Colors.grey.shade600,
+      ),
+      onPressed: busy || !allowed || selected == 0 || selected != latest || !empty
+          ? null
+          : () async {
+              await action('DELETE',
+                  '/api/orders/${widget.orderId}/$category-versions/$selected');
+              rebuildMobilePage?.call();
+            },
+      icon: const Icon(Icons.delete_outline),
+      label: const Text('Delete version'),
+    );
+  }
+
   Widget legacyDocumentPanel(Map<String, dynamic> data, String category,
       {bool mobilePage = false, VoidCallback? rebuildMobilePage}) {
     final isScan = category == 'scan';
@@ -2707,6 +2747,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               icon: const Icon(Icons.add),
               label: const Text('Create new version'),
             ),
+          deleteVersionButton(data, category, selected, latest,
+              documents.isEmpty, rebuildMobilePage),
           if (category == 'plan' && widget.role != 'clinician')
             OutlinedButton.icon(
               icon: const Icon(Icons.edit_note),
@@ -2939,6 +2981,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 label: Text(phone ? 'New version' : 'Create new version'),
               ),
           ];
+          createControl.add(deleteVersionButton(data, category, selected, latest,
+              documents.isEmpty, rebuildMobilePage));
           final notesControl = <Widget>[
             if (category == 'plan' && widget.role != 'clinician')
               OutlinedButton.icon(
@@ -2971,12 +3015,9 @@ class _OrderDetailPageState extends State<OrderDetailPage>
           return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(children: [
+                Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   ...versionControl,
-                  const Spacer(),
                   if (!phone) ...notesControl,
-                  if (!phone && notesControl.isNotEmpty)
-                    const SizedBox(width: 12),
                   ...createControl
                 ]),
                 if (phone && notesControl.isNotEmpty) ...[

@@ -17,6 +17,42 @@ ADMIN = {'id': 1, 'name': 'Admin', 'role': 'admin'}
 PLANNER = {'id': 20, 'name': 'Planner', 'role': 'planning'}
 
 class ScannerTests(unittest.TestCase):
+    def test_delete_empty_latest_version_is_independent(self):
+        for category in ('scan', 'xray', 'photograph', 'plan'):
+            with self.subTest(category=category):
+                self.setUpVersionsForDeletion()
+                self.doc['documents'] = [{'id': 'old', 'category': category,
+                                          f'{category}_version': 1}]
+                result = main.delete_document_version(self.doc['order_id'], category, 2, ADMIN)['order']
+                self.assertEqual(result[f'{category}_version'], 1)
+                for other in {'scan', 'xray', 'photograph', 'plan'} - {category}:
+                    self.assertEqual(result[f'{other}_version'], 2)
+                self.assertEqual(len(result['documents']), 1)
+
+    def setUpVersionsForDeletion(self):
+        for category in ('scan', 'xray', 'photograph', 'plan'):
+            self.doc[f'{category}_versions'] = [{'version': 1}, {'version': 2}]
+
+    def test_delete_rejects_historical_nonempty_and_unauthorized(self):
+        self.setUpVersionsForDeletion()
+        for category in ('scan', 'xray', 'photograph', 'plan'):
+            with self.subTest(category=category):
+                self.assert_status(409, main.delete_document_version, self.doc['order_id'], category, 1, ADMIN)
+                self.doc['documents'] = [{'id': 'latest', 'category': category,
+                                          f'{category}_version': 2}]
+                self.assert_status(409, main.delete_document_version, self.doc['order_id'], category, 2, ADMIN)
+                self.doc['documents'] = []
+        self.assert_status(403, main.delete_document_version, self.doc['order_id'], 'plan', 2, SCANNER)
+        self.assert_status(403, main.delete_document_version, self.doc['order_id'], 'scan', 2, PLANNER)
+
+    def test_delete_only_version_and_concurrent_change(self):
+        self.doc['plan_versions'] = [{'version': 1, 'quantities': {'upper': 4}}]
+        result = main.delete_document_version(self.doc['order_id'], 'plan', 1, ADMIN)['order']
+        self.assertEqual(result['plan_version'], 0)
+        self.doc['plan_versions'] = [{'version': 1}]
+        self.store.find_one_and_update.side_effect = lambda *args, **kwargs: None
+        self.assert_status(409, main.delete_document_version, self.doc['order_id'], 'plan', 1, ADMIN)
+
     def test_issue_recipient_can_version_and_upload_case_documents(self):
         self.store.update_one.side_effect = lambda guard, change: SimpleNamespace(
             matched_count=1 if self.update(guard, change) else 0)
