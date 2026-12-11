@@ -2676,7 +2676,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
               canEditVersioned &&
               data['status'] != 'cancelled' &&
               canEditVersionedDocuments &&
-              (isScan ||
+              ((isScan && widget.role != 'planning') ||
                   (category == 'plan'
                       ? ['planning', 'admin'].contains(widget.role)
                       : (widget.role == 'admin' ||
@@ -2755,7 +2755,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             data['status'] != 'cancelled' &&
             (!versioned || canEditVersionedDocuments) &&
             (!versioned || versions.isNotEmpty && selected == latest) &&
-            (isScan ||
+            ((isScan && widget.role != 'planning') ||
                 (category == 'plan'
                     ? ['planning', 'admin'].contains(widget.role)
                     : (widget.role == 'admin' ||
@@ -2899,7 +2899,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
                 canEditVersioned &&
                 data['status'] != 'cancelled' &&
                 canEditVersionedDocuments &&
-                (isScan ||
+                ((isScan && widget.role != 'planning') ||
                     (category == 'plan'
                         ? ['planning', 'admin'].contains(widget.role)
                         : (widget.role == 'admin' ||
@@ -3020,7 +3020,7 @@ class _OrderDetailPageState extends State<OrderDetailPage>
             data['status'] != 'cancelled' &&
             (!versioned || canEditVersionedDocuments) &&
             (!versioned || versions.isNotEmpty && selected == latest) &&
-            (isScan ||
+            ((isScan && widget.role != 'planning') ||
                 (category == 'plan'
                     ? ['planning', 'admin'].contains(widget.role)
                     : (widget.role == 'admin' ||
@@ -3198,7 +3198,8 @@ class _OrderDetailPageState extends State<OrderDetailPage>
         (document['checklist_id'] == null || document['checklist_id'] == '') &&
         !(data['checklist'] as List? ?? []).any(
             (item) => (item['document_ids'] as List).contains(document['id']));
-    if (workflowReadOnly || !canDelete) return null;
+    if (workflowReadOnly || !canDelete ||
+        (widget.role == 'planning' && document['category'] != 'plan')) return null;
     if (['scan', 'plan'].contains(document['category']) &&
         !const {
           'scanner_review',

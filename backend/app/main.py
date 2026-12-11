@@ -1238,6 +1238,8 @@ def create_plan_version(order_id: str, user=Depends(current_user)):
 @app.post("/api/orders/{order_id}/scan-versions", status_code=201)
 def create_scan_version(order_id: str, user=Depends(current_user)):
     doc = get_order(order_id, user)
+    if user["role"] == "planning":
+        raise HTTPException(status_code=403, detail="Planners cannot edit scan documents")
     if doc["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Order is cancelled")
     if doc["status"] not in SCANNER_STEPS + [DOCUMENT_REVIEW, "submitted", "planning_in_progress", "issue_raised"]:
@@ -3031,6 +3033,8 @@ async def upload_order_document(order_id: str, file: UploadFile = File(...), use
     if (category not in {"", "scan", "plan", "xray", "photograph"} or (category and issue_id) or
             (category in {"plan", "xray", "photograph"} and checklist_id)):
         raise HTTPException(status_code=400, detail="Document category does not match this upload")
+    if user["role"] == "planning" and category != "plan" and not issue_id:
+        raise HTTPException(status_code=403, detail="Planners cannot edit case documents")
     if checklist_id:
         if not can_prepare_documents(doc, user) or doc["status"] not in SCANNER_STEPS:
             raise HTTPException(status_code=403, detail="Checklist uploads require an editable case and a document preparer")
@@ -3186,6 +3190,8 @@ def delete_order_document(order_id: str, document_id: str, user=Depends(current_
     meta = next((item for item in doc["documents"] if item["id"] == document_id), None)
     if meta is None:
         raise HTTPException(status_code=404, detail="Document not found")
+    if user["role"] == "planning" and document_category(meta, checklist_document_ids(doc)) != "plan":
+        raise HTTPException(status_code=403, detail="Planners cannot edit case documents")
     if document_category(meta, checklist_document_ids(doc)) == "plan" and user["role"] not in {"planning", "admin"}:
         raise HTTPException(status_code=403, detail="Only planning and admin can delete plan documents")
     if document_category(meta, checklist_document_ids(doc)) == "plan" and doc["status"] not in (
